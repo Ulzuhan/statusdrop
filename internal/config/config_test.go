@@ -1,0 +1,195 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestPortClamping(t *testing.T) {
+	tests := []struct {
+		name     string
+		envVal   string
+		expected int
+	}{
+		{"zero port clamps to default", "0", 3468},
+		{"negative port clamps to default", "-1", 3468},
+		{"too large port clamps to default", "65536", 3468},
+		{"valid port 8080 preserved", "8080", 8080},
+		{"valid port 1 preserved", "1", 1},
+		{"valid port 65535 preserved", "65535", 65535},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("STATUSDROP_PORT", tt.envVal)
+			t.Setenv("STATUSDROP_DEV_MODE", "true")
+			t.Setenv("STATUSDROP_HOST", "127.0.0.1")
+			cfg := Load()
+			if cfg.Port != tt.expected {
+				t.Fatalf("Port = %d, want %d", cfg.Port, tt.expected)
+			}
+		})
+	}
+}
+
+func TestExternalURLSchemeValidation(t *testing.T) {
+	tests := []struct {
+		name       string
+		accountURL string
+		enrollURL  string
+		wantAcct   string
+		wantEnroll string
+	}{
+		{
+			name:       "javascript scheme rejected",
+			accountURL: "javascript:alert(1)",
+			enrollURL:  "javascript:eval('x')",
+			wantAcct:   "",
+			wantEnroll: "",
+		},
+		{
+			name:       "data scheme rejected",
+			accountURL: "data:text/html,<script>alert(1)</script>",
+			enrollURL:  "data:text/plain,foo",
+			wantAcct:   "",
+			wantEnroll: "",
+		},
+		{
+			name:       "ftp scheme rejected",
+			accountURL: "ftp://example.com/account",
+			enrollURL:  "ftp://example.com/enroll",
+			wantAcct:   "",
+			wantEnroll: "",
+		},
+		{
+			name:       "valid https URLs preserved",
+			accountURL: "https://auth.example.com/account",
+			enrollURL:  "https://auth.example.com/enroll",
+			wantAcct:   "https://auth.example.com/account",
+			wantEnroll: "https://auth.example.com/enroll",
+		},
+		{
+			name:       "valid http URLs preserved",
+			accountURL: "http://localhost:8080/account",
+			enrollURL:  "http://localhost:8080/enroll",
+			wantAcct:   "http://localhost:8080/account",
+			wantEnroll: "http://localhost:8080/enroll",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("STATUSDROP_ACCOUNT_URL", tt.accountURL)
+			t.Setenv("STATUSDROP_ENROLL_URL", tt.enrollURL)
+			t.Setenv("STATUSDROP_DEV_MODE", "true")
+			t.Setenv("STATUSDROP_HOST", "127.0.0.1")
+			cfg := Load()
+			if cfg.AccountURL != tt.wantAcct {
+				t.Fatalf("AccountURL = %q, want %q", cfg.AccountURL, tt.wantAcct)
+			}
+			if cfg.EnrollURL != tt.wantEnroll {
+				t.Fatalf("EnrollURL = %q, want %q", cfg.EnrollURL, tt.wantEnroll)
+			}
+		})
+	}
+}
+
+func TestConfigDefaultsAndParsing(t *testing.T) {
+	t.Setenv("STATUSDROP_DEV_MODE", "true")
+	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
+	t.Setenv("STATUSDROP_TITLE", "  My Status Drop  ")
+	t.Setenv("STATUSDROP_CHECK_INTERVAL_S", "5") // below min 10
+	t.Setenv("STATUSDROP_TIMEOUT_MS", "40000")   // above max 30000
+	t.Setenv("STATUSDROP_FAIL_THRESHOLD", "0")   // below min 1
+	t.Setenv("STATUSDROP_OK_THRESHOLD", "0")     // below min 1
+	t.Setenv("STATUSDROP_RETENTION_DAYS", "0")   // below min 1
+	t.Setenv("STATUSDROP_ADMIN_USERS", "alice, bob , charlie")
+
+	cfg := Load()
+	if cfg.Title != "My Status Drop" {
+		t.Fatalf("Title = %q, want 'My Status Drop'", cfg.Title)
+	}
+	if cfg.CheckIntervalS != 10 {
+		t.Fatalf("CheckIntervalS = %d, want 10", cfg.CheckIntervalS)
+	}
+	if cfg.TimeoutMS != 30000 {
+		t.Fatalf("TimeoutMS = %d, want 30000", cfg.TimeoutMS)
+	}
+	if cfg.FailThreshold != 3 {
+		t.Fatalf("FailThreshold = %d, want 3", cfg.FailThreshold)
+	}
+	if cfg.OKThreshold != 2 {
+		t.Fatalf("OKThreshold = %d, want 2", cfg.OKThreshold)
+	}
+	if cfg.RetentionDays != 90 {
+		t.Fatalf("RetentionDays = %d, want 90", cfg.RetentionDays)
+	}
+	if !cfg.AdminUsers["alice"] || !cfg.AdminUsers["bob"] || !cfg.AdminUsers["charlie"] {
+		t.Fatalf("AdminUsers malformed: %v", cfg.AdminUsers)
+	}
+	if !cfg.IsAdmin("alice", nil) {
+		t.Fatalf("expected alice to be admin")
+	}
+	if cfg.IsAdmin("eve", nil) {
+		t.Fatalf("expected eve to not be admin")
+	}
+}
+
+func TestDiscoveryURLTrimming(t *testing.T) {
+	raw := "https://idp.example.com/.well-known/openid-configuration"
+	if got := recortarDiscovery(raw); got != "https://idp.example.com" {
+		t.Fatalf("recortarDiscovery = %q, want https://idp.example.com", got)
+	}
+}
+
+func TestLoopbackHostDetection(t *testing.T) {
+	if !isLoopbackHost("127.0.0.1") || !isLoopbackHost("localhost") || !isLoopbackHost("::1") {
+		t.Fatalf("expected loopback hosts to match")
+	}
+	if isLoopbackHost("0.0.0.0") || isLoopbackHost("192.168.1.1") {
+		t.Fatalf("expected non-loopback hosts not to match")
+	}
+}
+
+func TestSessionSecretHandling(t *testing.T) {
+	// 1. Short secret in DevMode -> zero padded to 32 bytes
+	t.Setenv("STATUSDROP_DEV_MODE", "true")
+	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
+	t.Setenv("STATUSDROP_SESSION_SECRET", "short-secret")
+	cfgDev := Load()
+	if len(cfgDev.SessionSecret) != 32 {
+		t.Fatalf("expected 32-byte padded secret, got %d bytes", len(cfgDev.SessionSecret))
+	}
+	if !strings.HasPrefix(string(cfgDev.SessionSecret), "short-secret") {
+		t.Fatalf("expected padded secret to start with short-secret")
+	}
+
+	// 2. Sufficient secret (>=32 bytes)
+	t.Setenv("STATUSDROP_SESSION_SECRET", "this-is-a-sufficiently-long-secret-key-for-prod!!")
+	cfgLong := Load()
+	if string(cfgLong.SessionSecret) != "this-is-a-sufficiently-long-secret-key-for-prod!!" {
+		t.Fatalf("expected secret to match")
+	}
+
+	// 3. Empty secret in Prod -> generated ephemeral 32-byte key
+	t.Setenv("STATUSDROP_DEV_MODE", "false")
+	t.Setenv("STATUSDROP_SESSION_SECRET", "")
+	cfgProd := Load()
+	if len(cfgProd.SessionSecret) != 32 {
+		t.Fatalf("expected 32-byte ephemeral secret, got %d bytes", len(cfgProd.SessionSecret))
+	}
+}
+
+func TestMalformedEnvParsing(t *testing.T) {
+	t.Setenv("STATUSDROP_DEV_MODE", "true")
+	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
+	t.Setenv("STATUSDROP_CHECK_INTERVAL_S", "not_a_number")
+	t.Setenv("STATUSDROP_FOOTER_LINKS", "true")
+	cfg := Load()
+	if cfg.CheckIntervalS != 30 {
+		t.Fatalf("expected fallback 30 for invalid check interval, got %d", cfg.CheckIntervalS)
+	}
+	if !cfg.FooterLinks {
+		t.Fatalf("expected FooterLinks to be true")
+	}
+}

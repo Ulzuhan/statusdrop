@@ -1,0 +1,304 @@
+package handlers
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/Ulzuhan/statusdrop/internal/database"
+)
+
+type sessionKey struct{}
+
+// requireAdmin enforces a live OIDC session plus administration rights.
+// Unauthenticated browsers go to /auth/login; API callers get 401 JSON.
+// Administration means the provider's admin group (or the username
+// fallback) — except on a fresh install with neither configured, where
+// any authenticated user administers so the first operator is never
+// locked out. Set an admin group as soon as there are two people.
+func (h *Handler) requireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session, err := h.auth.GetSession(r)
+		if err != nil || session == nil {
+			if strings.Contains(r.Header.Get("Accept"), "text/html") {
+				http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+				return
+			}
+			writeError(w, http.StatusUnauthorized, "unauthorized", "sign in at /auth/login")
+			return
+		}
+		if !h.cfg.IsAdmin(session.Username, session.Groups) {
+			writeError(w, http.StatusForbidden, "forbidden", "administration requires the admin group")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, session)))
+	})
+}
+
+type monitorInput struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Target    string `json:"target"`
+	IntervalS int    `json:"interval_s"`
+	Active    *int   `json:"active"`
+}
+
+func (h *Handler) adminListMonitors(w http.ResponseWriter, _ *http.Request) {
+	monitors, err := database.ListMonitors(h.db)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not list monitors")
+		return
+	}
+	if monitors == nil {
+		monitors = []*database.Monitor{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"monitors": monitors})
+}
+
+func (h *Handler) adminGetMonitor(w http.ResponseWriter, r *http.Request) {
+	m, err := database.GetMonitor(h.db, chi.URLParam(r, "id"))
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "not_found", "no such monitor")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not read monitor")
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+var ErrUnsupportedMediaType = errors.New("Content-Type must be application/json")
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if !strings.HasPrefix(ct, "application/json") {
+		return ErrUnsupportedMediaType
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("unexpected trailing data after JSON body")
+	}
+	return nil
+}
+
+func (h *Handler) adminCreateMonitor(w http.ResponseWriter, r *http.Request) {
+	var in monitorInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		if errors.Is(err, ErrUnsupportedMediaType) {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	if in.IntervalS == 0 {
+		in.IntervalS = h.cfg.CheckIntervalS
+	}
+	m, err := database.CreateMonitor(h.db, in.Name, in.Kind, in.Target, in.IntervalS)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, m)
+}
+
+func (h *Handler) adminUpdateMonitor(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var in monitorInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		if errors.Is(err, ErrUnsupportedMediaType) {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	activeVal := -1
+	if in.Active != nil {
+		activeVal = *in.Active
+	}
+	m, err := database.UpdateMonitor(h.db, id, in.Name, in.Kind, in.Target, in.IntervalS, activeVal)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "not_found", "no such monitor")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (h *Handler) adminDeleteMonitor(w http.ResponseWriter, r *http.Request) {
+	if err := database.DeleteMonitor(h.db, chi.URLParam(r, "id")); err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "not_found", "no such monitor")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not delete monitor")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type incidentInput struct {
+	MonitorID string `json:"monitor_id"`
+	Title     string `json:"title"`
+}
+
+func (h *Handler) adminOpenIncident(w http.ResponseWriter, r *http.Request) {
+	var in incidentInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		if errors.Is(err, ErrUnsupportedMediaType) {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "title is required")
+		return
+	}
+	if _, err := database.GetMonitor(h.db, in.MonitorID); err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "not_found", "no such monitor")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not read monitor")
+		return
+	}
+	if open, err := database.OpenIncidentForMonitor(h.db, in.MonitorID); err == nil && open != nil {
+		writeError(w, http.StatusConflict, "incident_open", "an incident is already open for this monitor")
+		return
+	}
+	inc, err := database.CreateIncidentStrict(h.db, in.MonitorID, in.Title, time.Now().Unix())
+	if errors.Is(err, database.ErrIncidentAlreadyOpen) {
+		writeError(w, http.StatusConflict, "incident_open", "an incident is already open for this monitor")
+		return
+	}
+	if err != nil {
+		if strings.Contains(err.Error(), "invalid control characters") {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal", "could not open incident")
+		return
+	}
+	writeJSON(w, http.StatusCreated, inc)
+}
+
+func (h *Handler) adminCloseIncident(w http.ResponseWriter, r *http.Request) {
+	inc, err := database.CloseIncident(h.db, chi.URLParam(r, "id"), time.Now().Unix())
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "not_found", "no such open incident")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not close incident")
+		return
+	}
+	writeJSON(w, http.StatusOK, inc)
+}
+
+func (h *Handler) adminListIncidents(w http.ResponseWriter, r *http.Request) {
+	var incidents []*database.Incident
+	var err error
+	if r.URL.Query().Get("open") == "true" {
+		if monID := r.URL.Query().Get("monitor_id"); monID != "" {
+			var inc *database.Incident
+			inc, err = database.OpenIncidentForMonitor(h.db, monID)
+			if err == sql.ErrNoRows {
+				err = nil
+				incidents = []*database.Incident{}
+			} else if err == nil && inc != nil {
+				incidents = []*database.Incident{inc}
+			} else {
+				incidents = []*database.Incident{}
+			}
+		} else {
+			incidents, err = database.ListOpenIncidents(h.db)
+		}
+	} else {
+		limit := 100
+		if q := r.URL.Query().Get("limit"); q != "" {
+			if l, err := strconv.Atoi(q); err == nil && l > 0 {
+				limit = l
+				if limit > 500 {
+					limit = 500
+				}
+			}
+		}
+		if monID := r.URL.Query().Get("monitor_id"); monID != "" {
+			incidents, err = database.ListIncidentsForMonitor(h.db, monID, limit)
+		} else {
+			incidents, err = database.ListAllIncidents(h.db, limit)
+		}
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not list incidents")
+		return
+	}
+	if incidents == nil {
+		incidents = []*database.Incident{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"incidents": incidents})
+}
+
+func (h *Handler) adminGetIncident(w http.ResponseWriter, r *http.Request) {
+	inc, err := database.GetIncident(h.db, chi.URLParam(r, "id"))
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "not_found", "no such incident")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not read incident")
+		return
+	}
+	writeJSON(w, http.StatusOK, inc)
+}
+
+type incidentUpdateInput struct {
+	Message string `json:"message"`
+}
+
+func (h *Handler) adminAddIncidentUpdate(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var in incidentUpdateInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		if errors.Is(err, ErrUnsupportedMediaType) {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	if strings.TrimSpace(in.Message) == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "message is required")
+		return
+	}
+	inc, err := database.AddIncidentUpdate(h.db, id, in.Message, time.Now().Unix())
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "not_found", "no such incident")
+		return
+	}
+	if err != nil {
+		if strings.Contains(err.Error(), "invalid control characters") {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal", "could not add incident update")
+		return
+	}
+	writeJSON(w, http.StatusOK, inc)
+}
