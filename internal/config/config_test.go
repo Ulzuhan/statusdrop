@@ -212,7 +212,6 @@ func TestSessionTTLAndWebhookConfig(t *testing.T) {
 	t.Setenv("STATUSDROP_DEV_MODE", "true")
 	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
 	t.Setenv("STATUSDROP_SESSION_TTL_HOURS", "2")
-	t.Setenv("STATUSDROP_ACCOUNT_SESSION_URL", "https://account.example.com/api/session")
 	t.Setenv("STATUSDROP_WEBHOOK_URL", "https://hooks.example.com/status")
 	t.Setenv("STATUSDROP_WEBHOOK_SECRET", "top-secret-hmac")
 	t.Setenv("STATUSDROP_WEBHOOK_TIMEOUT_MS", "2500")
@@ -220,9 +219,6 @@ func TestSessionTTLAndWebhookConfig(t *testing.T) {
 	cfg := Load()
 	if cfg.SessionTTLHours != 2 {
 		t.Fatalf("SessionTTLHours = %d, want 2", cfg.SessionTTLHours)
-	}
-	if cfg.AccountSessionURL != "https://account.example.com/api/session" {
-		t.Fatalf("AccountSessionURL = %q", cfg.AccountSessionURL)
 	}
 	if cfg.WebhookURL != "https://hooks.example.com/status" {
 		t.Fatalf("WebhookURL = %q", cfg.WebhookURL)

@@ -33,7 +33,6 @@ type Config struct {
 	WebhookAllowPrivate bool
 	TrustedProxies      []netip.Prefix
 	SessionTTLHours     int
-	AccountSessionURL   string
 	WebhookURL          string
 	WebhookSecret       string
 	WebhookTimeoutMS    int
@@ -69,7 +68,6 @@ func Load() *Config {
 		WebhookAllowPrivate: getEnvAsBool("STATUSDROP_WEBHOOK_ALLOW_PRIVATE", false),
 		TrustedProxies:      parseTrustedProxies(getEnv("STATUSDROP_TRUSTED_PROXIES", "")),
 		SessionTTLHours:     getEnvAsInt("STATUSDROP_SESSION_TTL_HOURS", 12),
-		AccountSessionURL:   getEnv("STATUSDROP_ACCOUNT_SESSION_URL", ""),
 		WebhookURL:          getEnv("STATUSDROP_WEBHOOK_URL", ""),
 		WebhookSecret:       os.Getenv("STATUSDROP_WEBHOOK_SECRET"),
 		WebhookTimeoutMS:    getEnvAsInt("STATUSDROP_WEBHOOK_TIMEOUT_MS", 5000),
@@ -85,7 +83,6 @@ func Load() *Config {
 	}
 	cfg.AccountURL = validateHTTPURL("STATUSDROP_ACCOUNT_URL", cfg.AccountURL)
 	cfg.EnrollURL = validateHTTPURL("STATUSDROP_ENROLL_URL", cfg.EnrollURL)
-	cfg.AccountSessionURL = validateHTTPURL("STATUSDROP_ACCOUNT_SESSION_URL", cfg.AccountSessionURL)
 	cfg.WebhookURL = validateHTTPURL("STATUSDROP_WEBHOOK_URL", cfg.WebhookURL)
 	if cfg.SessionTTLHours < 1 {
 		cfg.SessionTTLHours = 1
