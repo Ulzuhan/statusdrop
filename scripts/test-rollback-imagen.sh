@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Previous v0.6.x release -> exact candidate OCI runtime -> same previous release
+# Previous release -> exact candidate OCI runtime -> same previous release
 # on the same SQLite volume (supports controlled bootstrap when no previous tag exists).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -37,8 +37,9 @@ python3 scripts/rollback-baseline.py policy --baseline-contract "$(contract "$BA
 
 PORT="${STATUSDROP_ROLLBACK_PORT:-13501}"
 DATA_DIR="$(mktemp -d)"
-chown 10001:10001 "$DATA_DIR" || true
-chmod 700 "$DATA_DIR"
+# The runner is not root, so it cannot hand the directory to uid 10001: open it
+# instead (as LinkUp does) and let the container keep running as 10001.
+chmod 0777 "$DATA_DIR"
 CID=""
 cleanup() {
   if [ -n "$CID" ]; then docker rm -f "$CID" >/dev/null 2>&1 || true; fi

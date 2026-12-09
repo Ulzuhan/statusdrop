@@ -8,8 +8,9 @@ set -euo pipefail
 
 PORT="${STATUSDROP_CONTAINER_TEST_PORT:-13499}"
 DATA_DIR="$(mktemp -d)"
-chown 10001:10001 "$DATA_DIR" || true
-chmod 700 "$DATA_DIR"
+# The runner is not root, so it cannot hand the directory to uid 10001: open it
+# instead (as LinkUp does) and let the container keep running as 10001.
+chmod 0777 "$DATA_DIR"
 CID=""
 
 cleanup() {
