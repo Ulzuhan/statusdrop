@@ -505,8 +505,8 @@ func TestAdversarialURLInjection(t *testing.T) {
 		}
 
 		body := rec.Body.String()
-		expectedAccount := `<a href="https://auth.example.com/account" rel="noopener noreferrer">Cuenta</a>`
-		expectedEnroll := `<a href="https://auth.example.com/enroll" rel="noopener noreferrer">Registro</a>`
+		expectedAccount := `<a href="https://auth.example.com/account" rel="noopener noreferrer">Account</a>`
+		expectedEnroll := `<a href="https://auth.example.com/enroll" rel="noopener noreferrer">Sign up</a>`
 
 		if !strings.Contains(body, expectedAccount) {
 			t.Fatalf("expected account link %q in HTML, got:\n%s", expectedAccount, body)

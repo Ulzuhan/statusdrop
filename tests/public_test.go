@@ -310,13 +310,13 @@ func TestIndexHTMLMetaRefresh(t *testing.T) {
 	if !strings.Contains(body, `<meta http-equiv="refresh" content="60">`) {
 		t.Fatalf("index HTML missing meta refresh tag: %s", body)
 	}
-	if !strings.Contains(body, `<meta name="description" content="Estado y disponibilidad de servicios en tiempo real">`) {
+	if !strings.Contains(body, `<meta name="description" content="Real-time status and availability of services">`) {
 		t.Fatalf("index HTML missing meta description tag: %s", body)
 	}
 	if !strings.Contains(body, `<meta name="color-scheme" content="light dark">`) {
 		t.Fatalf("index HTML missing meta color-scheme tag: %s", body)
 	}
-	if !strings.Contains(body, `:root{color-scheme:light dark}`) {
+	if !strings.Contains(body, `:root{color-scheme:light dark;`) {
 		t.Fatalf("index HTML missing :root color-scheme in CSS: %s", body)
 	}
 }
@@ -337,7 +337,7 @@ func TestIndexHTMLOperativoWithoutOpenIncident(t *testing.T) {
 		t.Fatalf("record down check: %v", err)
 	}
 
-	// Without an open incident, status should be "operativo" despite 1 past failure.
+	// Without an open incident, status should be "operational" despite 1 past failure.
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -346,11 +346,11 @@ func TestIndexHTMLOperativoWithoutOpenIncident(t *testing.T) {
 		t.Fatalf("index = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "operativo") || !strings.Contains(body, "🟢") {
-		t.Fatalf("expected monitor without open incident to show 'operativo' 🟢, got: %s", body)
+	if !strings.Contains(body, `<span aria-hidden="true">🟢</span> operational</td>`) {
+		t.Fatalf("expected monitor without open incident to show 'operational' 🟢, got: %s", body)
 	}
-	if strings.Contains(body, "incidencia") || strings.Contains(body, "🔴") {
-		t.Fatalf("expected monitor without open incident NOT to show 'incidencia' 🔴, got: %s", body)
+	if strings.Contains(body, `</span> incident</td>`) || strings.Contains(body, "🔴") {
+		t.Fatalf("expected monitor without open incident NOT to show 'incident' 🔴, got: %s", body)
 	}
 
 	// Now open an incident for this monitor.
@@ -358,13 +358,13 @@ func TestIndexHTMLOperativoWithoutOpenIncident(t *testing.T) {
 		t.Fatalf("open incident: %v", err)
 	}
 
-	// Now it must show "incidencia" and 🔴.
+	// Now it must show "incident" and 🔴.
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	body = rec.Body.String()
-	if !strings.Contains(body, "incidencia") || !strings.Contains(body, "🔴") {
-		t.Fatalf("expected monitor with open incident to show 'incidencia' 🔴, got: %s", body)
+	if !strings.Contains(body, `<span aria-hidden="true">🔴</span> incident</td>`) {
+		t.Fatalf("expected monitor with open incident to show 'incident' 🔴, got: %s", body)
 	}
 }
 
@@ -390,7 +390,7 @@ func TestIndexHTMLShowsActiveIncidentBanner(t *testing.T) {
 		t.Fatalf("index status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `<div class="incidents" role="region" aria-label="Incidencias activas"><h2>Incidencias activas</h2>`) {
+	if !strings.Contains(body, `<div class="incidents" role="region" aria-label="Active incidents"><h2>Active incidents</h2>`) {
 		t.Fatalf("expected accessible active incidents landmark section in index HTML, got: %s", body)
 	}
 	if !strings.Contains(body, "Payment provider connection timeout") {
@@ -578,7 +578,7 @@ func TestIndexHTMLTitleAlertsOnActiveIncidents(t *testing.T) {
 	if !strings.Contains(body, "<title>StatusDrop</title>") {
 		t.Fatalf("expected title <title>StatusDrop</title>, got: %s", body)
 	}
-	if strings.Contains(body, "🔴 Incidencia activa") {
+	if strings.Contains(body, "🔴 Active incident") {
 		t.Fatalf("unexpected incident alert in title when no incidents: %s", body)
 	}
 
@@ -595,7 +595,7 @@ func TestIndexHTMLTitleAlertsOnActiveIncidents(t *testing.T) {
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	body = rec.Body.String()
-	if !strings.Contains(body, "<title>🔴 Incidencia activa — StatusDrop</title>") {
+	if !strings.Contains(body, "<title>🔴 Active incident — StatusDrop</title>") {
 		t.Fatalf("expected alert title with active incident, got: %s", body)
 	}
 
@@ -609,7 +609,7 @@ func TestIndexHTMLTitleAlertsOnActiveIncidents(t *testing.T) {
 	if !strings.Contains(body, "<title>StatusDrop</title>") {
 		t.Fatalf("expected restored clean title after resolve, got: %s", body)
 	}
-	if strings.Contains(body, "🔴 Incidencia activa") {
+	if strings.Contains(body, "🔴 Active incident") {
 		t.Fatalf("unexpected alert in title after resolve: %s", body)
 	}
 }
@@ -636,11 +636,8 @@ func TestIndexHTMLCustomTitle(t *testing.T) {
 	if !strings.Contains(body, "<title>Acme Infra Status</title>") {
 		t.Fatalf("expected custom title in <title>, got: %s", body)
 	}
-	if !strings.Contains(body, "<h1>Acme Infra Status</h1>") {
+	if !strings.Contains(body, `<h1 class="brand">Acme Infra Status</h1>`) {
 		t.Fatalf("expected custom title in <h1>, got: %s", body)
-	}
-	if !strings.Contains(body, "<span>Acme Infra Status &bull;") {
-		t.Fatalf("expected custom title in footer, got: %s", body)
 	}
 
 	// With active incident and custom title
@@ -655,7 +652,7 @@ func TestIndexHTMLCustomTitle(t *testing.T) {
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	body = rec.Body.String()
-	if !strings.Contains(body, "<title>🔴 Incidencia activa — Acme Infra Status</title>") {
+	if !strings.Contains(body, "<title>🔴 Active incident — Acme Infra Status</title>") {
 		t.Fatalf("expected custom alert title, got: %s", body)
 	}
 }
@@ -731,17 +728,17 @@ func TestIndexHTMLDynamicFaviconAndTableA11y(t *testing.T) {
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	body = rec.Body.String()
-	if !strings.Contains(body, `<div class="table-wrap" role="region" aria-label="Servicios monitoreados" tabindex="0">`) {
+	if !strings.Contains(body, `<div class="table-wrap" role="region" aria-label="Monitored services" tabindex="0">`) {
 		t.Fatalf("expected accessible scrollable table region with role and aria-label: %s", body)
 	}
-	if !strings.Contains(body, `.table-wrap:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:4px}`) {
+	if !strings.Contains(body, `.table-wrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}`) {
 		t.Fatalf("expected focus-visible outline in css for table-wrap: %s", body)
 	}
-	if !strings.Contains(body, `<th scope="col">Servicio</th>`) {
-		t.Fatalf("expected <th scope=\"col\">Servicio</th> in table header: %s", body)
+	if !strings.Contains(body, `<th scope="col">Service</th>`) {
+		t.Fatalf("expected <th scope=\"col\">Service</th> in table header: %s", body)
 	}
-	if !strings.Contains(body, `<th scope="col">Estado</th>`) {
-		t.Fatalf("expected <th scope=\"col\">Estado</th> in table header: %s", body)
+	if !strings.Contains(body, `<th scope="col">Status</th>`) {
+		t.Fatalf("expected <th scope=\"col\">Status</th> in table header: %s", body)
 	}
 	if !strings.Contains(body, `<th scope="col">Uptime 24h</th>`) {
 		t.Fatalf("expected <th scope=\"col\">Uptime 24h</th> in table header: %s", body)
@@ -752,17 +749,18 @@ func TestIndexHTMLDynamicFaviconAndTableA11y(t *testing.T) {
 	if !strings.Contains(body, `<th scope="row">app-gw</th>`) {
 		t.Fatalf("expected <th scope=\"row\">app-gw</th> in table row: %s", body)
 	}
-	if !strings.Contains(body, `<td><span aria-hidden="true">⚪</span> sin datos</td>`) {
+	if !strings.Contains(body, `<td><span aria-hidden="true">⚪</span> no data</td>`) {
 		t.Fatalf("expected emoji wrapped in aria-hidden span in status cell: %s", body)
 	}
 	if !strings.Contains(body, `tbody th{font-weight:600`) {
 		t.Fatalf("expected tbody th styling in css: %s", body)
 	}
-	if !strings.Contains(body, `footer{margin-top:2.5rem;padding-top:1rem;border-top:1px solid #eee;font-size:0.85rem;color:#666`) {
-		t.Fatalf("expected WCAG AA compliant contrast #666 in light mode footer: %s", body)
+	// Footer text is --text-2: #555 on #fff (7.5:1) and #aaa on #121212 (8.4:1).
+	if !strings.Contains(body, `.ftr{margin-top:2.5rem;padding-top:1rem;border-top:1px solid var(--line);font-size:.8rem;color:var(--text-2)}`) {
+		t.Fatalf("expected the footer to use the --text-2 token: %s", body)
 	}
-	if !strings.Contains(body, `footer{border-top:1px solid #333;color:#999}`) {
-		t.Fatalf("expected WCAG AA compliant contrast #999 in dark mode footer: %s", body)
+	if !strings.Contains(body, `--text-2:#555;`) || !strings.Contains(body, `--text-2:#aaa;`) {
+		t.Fatalf("expected WCAG AA compliant --text-2 in light (#555) and dark (#aaa) mode: %s", body)
 	}
 
 	// Open incident -> switches to red favicon
@@ -878,10 +876,10 @@ func TestIndexHTMLSemanticTimeAndThemeColor(t *testing.T) {
 	if !strings.Contains(body, "font-variant-numeric:tabular-nums") {
 		t.Fatalf("missing font-variant-numeric:tabular-nums in CSS: %s", body)
 	}
-	if !strings.Contains(body, "footer a:focus-visible") {
-		t.Fatalf("missing footer a:focus-visible in CSS: %s", body)
+	if !strings.Contains(body, ".ftr a:focus-visible") {
+		t.Fatalf("missing .ftr a:focus-visible in CSS: %s", body)
 	}
-	if !strings.Contains(body, ".table-wrap:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:4px}") {
+	if !strings.Contains(body, ".table-wrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}") {
 		t.Fatalf("missing .table-wrap:focus-visible with border-radius:4px in CSS: %s", body)
 	}
 

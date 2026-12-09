@@ -342,7 +342,7 @@ func CreateIncidentStrict(db *DB, monitorID, title string, now int64) (*Incident
 	}
 	title = strings.Join(strings.Fields(title), " ")
 	if title == "" {
-		title = "Monitor con fallos"
+		title = "Monitor failing"
 	}
 	for i := 0; i < len(title); i++ {
 		if title[i] < 0x20 || title[i] == 0x7f {

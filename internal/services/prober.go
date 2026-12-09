@@ -570,7 +570,7 @@ func (p *Prober) recordOutcome(m *database.Monitor, res ProbeResult, now time.Ti
 			}
 		}
 	} else if shouldOpen {
-		if inc, openErr := database.CreateIncidentStrict(p.db, m.ID, m.Name+" presenta fallos", now.Unix()); openErr == nil && inc != nil {
+		if inc, openErr := database.CreateIncidentStrict(p.db, m.ID, m.Name+" is failing", now.Unix()); openErr == nil && inc != nil {
 			notifier.Notify(WebhookEvent{
 				Event:       "incident.opened",
 				Timestamp:   now.Unix(),

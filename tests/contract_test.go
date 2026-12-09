@@ -210,8 +210,8 @@ func TestCreateIncidentStrictFallbackTitle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create incident strict: %v", err)
 	}
-	if inc.Title != "Monitor con fallos" {
-		t.Fatalf("expected title 'Monitor con fallos', got %q", inc.Title)
+	if inc.Title != "Monitor failing" {
+		t.Fatalf("expected title 'Monitor failing', got %q", inc.Title)
 	}
 }
 
