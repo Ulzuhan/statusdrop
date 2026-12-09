@@ -24,6 +24,7 @@ type Config struct {
 	OIDCRedirectURI     string
 	EnrollURL           string
 	AccountURL          string
+	FooterLinks         bool
 	DBPath              string
 	AdminUsers          map[string]bool
 	AdminGroup          string
@@ -49,17 +50,19 @@ func Load() *Config {
 		title = "StatusDrop"
 	}
 	cfg := &Config{
-		Title:               title,
-		Port:                getEnvAsInt("STATUSDROP_PORT", 3468),
-		Host:                getEnv("STATUSDROP_HOST", "0.0.0.0"),
-		PublicURL:           strings.TrimRight(getEnv("STATUSDROP_PUBLIC_URL", "http://localhost:3468"), "/"),
-		OIDCClientID:        getEnv("STATUSDROP_OIDC_CLIENT_ID", ""),
-		OIDCClientSecret:    getEnv("STATUSDROP_OIDC_CLIENT_SECRET", ""),
-		OIDCIssuerURL:       trimDiscoverySuffix(strings.TrimSpace(getEnv("STATUSDROP_OIDC_ISSUER", getEnv("STATUSDROP_OIDC_DISCOVERY_URL", "")))),
-		OIDCInternalBase:    strings.TrimRight(getEnv("STATUSDROP_OIDC_INTERNAL_BASE", ""), "/"),
-		OIDCRedirectURI:     getEnv("STATUSDROP_OIDC_REDIRECT_URI", "http://localhost:3468/auth/callback"),
-		EnrollURL:           getEnv("STATUSDROP_ENROLL_URL", ""),
-		AccountURL:          getEnv("STATUSDROP_ACCOUNT_URL", ""),
+		Title:            title,
+		Port:             getEnvAsInt("STATUSDROP_PORT", 3468),
+		Host:             getEnv("STATUSDROP_HOST", "0.0.0.0"),
+		PublicURL:        strings.TrimRight(getEnv("STATUSDROP_PUBLIC_URL", "http://localhost:3468"), "/"),
+		OIDCClientID:     getEnv("STATUSDROP_OIDC_CLIENT_ID", ""),
+		OIDCClientSecret: getEnv("STATUSDROP_OIDC_CLIENT_SECRET", ""),
+		OIDCIssuerURL:    trimDiscoverySuffix(strings.TrimSpace(getEnv("STATUSDROP_OIDC_ISSUER", getEnv("STATUSDROP_OIDC_DISCOVERY_URL", "")))),
+		OIDCInternalBase: strings.TrimRight(getEnv("STATUSDROP_OIDC_INTERNAL_BASE", ""), "/"),
+		OIDCRedirectURI:  getEnv("STATUSDROP_OIDC_REDIRECT_URI", "http://localhost:3468/auth/callback"),
+		EnrollURL:        getEnv("STATUSDROP_ENROLL_URL", ""),
+		AccountURL:       getEnv("STATUSDROP_ACCOUNT_URL", ""),
+		// KaiCorp Labs deployments set it: app switcher and footer of the family.
+		FooterLinks:         strings.TrimSpace(getEnv("KAICORP_FOOTER_LINKS", "")) != "",
 		DBPath:              getEnv("STATUSDROP_DB_PATH", "./data/statusdrop.db"),
 		AdminGroup:          strings.TrimSpace(getEnv("STATUSDROP_ADMIN_GROUP", "")),
 		RequiredGroup:       strings.TrimSpace(getEnv("STATUSDROP_REQUIRED_GROUP", "")),

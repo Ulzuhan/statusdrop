@@ -1267,14 +1267,14 @@ func TestAdminDualVisibilityChecksHistoryAndEditUI(t *testing.T) {
 	// Filter internal monitors on /admin?visibility=internal
 	dashInt := httptest.NewRecorder()
 	r.ServeHTTP(dashInt, httptest.NewRequest(http.MethodGet, "/admin?visibility=internal", nil))
-	if dashInt.Code != http.StatusOK || !strings.Contains(dashInt.Body.String(), "Worker Renamed") || !strings.Contains(dashInt.Body.String(), "Incidencias recientes cerradas") {
+	if dashInt.Code != http.StatusOK || !strings.Contains(dashInt.Body.String(), "Worker Renamed") || !strings.Contains(dashInt.Body.String(), "Recently closed incidents") {
 		t.Fatalf("expected edited internal monitor and closed incident history on /admin?visibility=internal")
 	}
 
 	// Filter public monitors should exclude Worker Renamed from the monitors table
 	dashPub := httptest.NewRecorder()
 	r.ServeHTTP(dashPub, httptest.NewRequest(http.MethodGet, "/admin?visibility=public", nil))
-	if strings.Contains(dashPub.Body.String(), `<th scope="row">Worker Renamed</th>`) || !strings.Contains(dashPub.Body.String(), "No hay monitores para esta vista.") {
+	if strings.Contains(dashPub.Body.String(), `<th scope="row">Worker Renamed</th>`) || !strings.Contains(dashPub.Body.String(), "No monitors in this view.") {
 		t.Fatalf("did not expect internal monitor in ?visibility=public monitors table")
 	}
 }

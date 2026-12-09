@@ -82,51 +82,42 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 	pageTitle := html.EscapeString(h.cfg.Title)
 	favIcon := "🟢"
 	if len(open) > 0 {
-		pageTitle = "🔴 Incidencia activa — " + pageTitle
+		pageTitle = "🔴 Active incident — " + pageTitle
 		favIcon = "🔴"
 	}
 	favIconURL := fmt.Sprintf("data:image/svg+xml;charset=utf-8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>%s</text></svg>", favIcon)
 
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="es"><head><meta charset="utf-8">` +
+	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8">` +
 		`<meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<meta name="color-scheme" content="light dark">` +
 		`<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">` +
 		`<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">` +
-		`<meta name="description" content="Estado y disponibilidad de servicios en tiempo real">` +
+		`<meta name="description" content="Real-time status and availability of services">` +
 		`<meta http-equiv="refresh" content="60">` +
 		`<title>` + pageTitle + `</title>` +
 		`<link rel="icon" href="` + favIconURL + `">` +
-		`<style>` +
-		`:root{color-scheme:light dark}` +
-		`body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#222;background:#fff;line-height:1.5}` +
-		`h1{font-size:1.6rem;margin-bottom:1.5rem}` +
+		`<style>` + chromeCSS +
+		`body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:var(--text);background:#fff;line-height:1.5}` +
 		`table{width:100%;border-collapse:collapse;margin-top:1rem;font-variant-numeric:tabular-nums}` +
 		`.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}` +
-		`.table-wrap:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:4px}` +
-		`th,td{text-align:left;padding:0.6rem 0.75rem;border-bottom:1px solid #eee}` +
-		`thead th{font-size:0.85rem;text-transform:uppercase;letter-spacing:0.05em;color:#666}` +
+		`.table-wrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}` +
+		`th,td{text-align:left;padding:0.6rem 0.75rem;border-bottom:1px solid var(--line)}` +
+		`thead th{font-size:0.85rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-2)}` +
 		`tbody th{font-weight:600;color:inherit;text-align:left}` +
 		`.incidents{background:#fff5f5;border:1px solid #fed7d7;border-radius:6px;padding:1rem 1.25rem;margin-bottom:1.5rem}` +
 		`.incidents h2{font-size:1.1rem;color:#c53030;margin:0 0 0.5rem 0}` +
 		`.incidents ul{margin:0;padding-left:1.25rem}` +
-		`footer{margin-top:2.5rem;padding-top:1rem;border-top:1px solid #eee;font-size:0.85rem;color:#666;display:flex;justify-content:space-between}` +
-		`footer a{color:#555;text-decoration:none}` +
-		`footer a:hover{text-decoration:underline}` +
-		`footer a:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:2px}` +
 		`@media(prefers-color-scheme:dark){` +
-		`body{background:#121212;color:#e0e0e0}` +
-		`th,td{border-bottom:1px solid #333}` +
-		`thead th{color:#aaa}` +
-		`tbody th{color:#e0e0e0}` +
+		`body{background:#121212}` +
 		`.incidents{background:#2d1515;border-color:#6b2121}` +
 		`.incidents h2{color:#f87171}` +
-		`footer{border-top:1px solid #333;color:#999}` +
-		`footer a{color:#aaa}` +
 		`}` +
-		`</style></head><body><h1>` + html.EscapeString(h.cfg.Title) + `</h1>`)
+		`</style></head><body>`)
+	h.writeHeader(&b, hasSessionCookie(r), `<h1 class="brand">`+html.EscapeString(h.cfg.Title)+`</h1>`, `<a href="/admin">Admin</a>`)
+	b.WriteString(`<main>`)
 	if len(open) > 0 {
-		b.WriteString(`<div class="incidents" role="region" aria-label="Incidencias activas"><h2>Incidencias activas</h2><ul>`)
+		b.WriteString(`<div class="incidents" role="region" aria-label="Active incidents"><h2>Active incidents</h2><ul>`)
 		for _, inc := range open {
 			srvName := inc.MonitorID
 			if m := monByID[inc.MonitorID]; m != nil {
@@ -143,20 +134,20 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 				noteISO := time.Unix(latest.TS, 0).UTC().Format(time.RFC3339)
 				latestNote = fmt.Sprintf(` — [<time datetime="%s">%s</time>] %s`, noteISO, noteTime, html.EscapeString(latest.Message))
 			}
-			fmt.Fprintf(&b, `<li><strong>%s:</strong> %s (abierta: <time datetime="%s">%s</time>)%s</li>`,
+			fmt.Fprintf(&b, `<li><strong>%s:</strong> %s (opened <time datetime="%s">%s</time>)%s</li>`,
 				html.EscapeString(srvName), html.EscapeString(inc.Title), sinceISO, sinceStr, latestNote)
 		}
 		b.WriteString(`</ul></div>`)
 	}
 	if len(monitors) == 0 {
-		b.WriteString(`<p>Sin monitores todavía.</p>`)
+		b.WriteString(`<p>No monitors yet.</p>`)
 	} else {
 		uptimeByMon, err := h.cachedUptime24h(now)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", "could not read checks")
 			return
 		}
-		b.WriteString(`<div class="table-wrap" role="region" aria-label="Servicios monitoreados" tabindex="0"><table><thead><tr><th scope="col">Servicio</th><th scope="col">Estado</th><th scope="col">Uptime 24h</th><th scope="col">p95</th></tr></thead><tbody>`)
+		b.WriteString(`<div class="table-wrap" role="region" aria-label="Monitored services" tabindex="0"><table><thead><tr><th scope="col">Service</th><th scope="col">Status</th><th scope="col">Uptime 24h</th><th scope="col">p95</th></tr></thead><tbody>`)
 		for _, m := range monitors {
 			stats, ok := uptimeByMon[m.ID]
 			up, down, p95 := 0, 0, -1
@@ -164,14 +155,14 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 				up, down, p95 = stats.Up, stats.Down, stats.P95
 			}
 			pct := database.Pct(up, down)
-			state, dot := "sin datos", "⚪"
+			state, dot := "no data", "⚪"
 			if hasOpenIncident[m.ID] {
-				state, dot = "incidencia", "🔴"
+				state, dot = "incident", "🔴"
 			} else if pct != nil {
-				state, dot = "operativo", "🟢"
+				state, dot = "operational", "🟢"
 			}
 			if m.Active != 1 {
-				state, dot = "pausado", "⏸️"
+				state, dot = "paused", "⏸️"
 			}
 			pctStr := "—"
 			if pct != nil {
@@ -186,14 +177,15 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 		}
 		b.WriteString(`</tbody></table></div>`)
 	}
-	b.WriteString(`<footer><span>` + html.EscapeString(h.cfg.Title) + ` &bull; <a href="/api/status.json">API</a>`)
+	b.WriteString(`<p class="page-links"><a href="/api/status.json">Status API</a>`)
 	if isAllowedURL(h.cfg.AccountURL) {
-		fmt.Fprintf(&b, ` &bull; <a href="%s" rel="noopener noreferrer">Cuenta</a>`, html.EscapeString(h.cfg.AccountURL))
+		fmt.Fprintf(&b, `<a href="%s" rel="noopener noreferrer">Account</a>`, html.EscapeString(h.cfg.AccountURL))
 	}
 	if isAllowedURL(h.cfg.EnrollURL) {
-		fmt.Fprintf(&b, ` &bull; <a href="%s" rel="noopener noreferrer">Registro</a>`, html.EscapeString(h.cfg.EnrollURL))
+		fmt.Fprintf(&b, `<a href="%s" rel="noopener noreferrer">Sign up</a>`, html.EscapeString(h.cfg.EnrollURL))
 	}
-	b.WriteString(`</span><span><a href="/admin">Admin</a></span></footer>`)
+	b.WriteString(`</p></main>`)
+	h.writeFooter(&b)
 	b.WriteString(`</body></html>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
