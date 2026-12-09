@@ -250,3 +250,45 @@ func TestSessionTTLAndWebhookConfig(t *testing.T) {
 		t.Fatalf("unexpected upper bounds clamping: %+v", cfgHigh)
 	}
 }
+
+func TestAnOIDCDeploymentMustNameItsAdministrators(t *testing.T) {
+	oidc := Config{OIDCIssuerURL: "https://account.example.com/auth/v1", OIDCClientID: "statusdrop", AdminUsers: map[string]bool{}}
+	cases := []struct {
+		name    string
+		mutate  func(*Config)
+		refused bool
+	}{
+		{"neither group nor users", func(*Config) {}, true},
+		{"admin group", func(c *Config) { c.AdminGroup = "statusdrop-admins" }, false},
+		{"admin users", func(c *Config) { c.AdminUsers = map[string]bool{"jose": true} }, false},
+		{"dev mode", func(c *Config) { c.DevMode = true }, false},
+		{"no OIDC", func(c *Config) { c.OIDCIssuerURL, c.OIDCClientID = "", "" }, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := oidc
+			tc.mutate(&c)
+			if err := c.adminProblem(); (err != nil) != tc.refused {
+				t.Fatalf("adminProblem() = %v, refused want %t", err, tc.refused)
+			}
+		})
+	}
+}
+
+func TestIsAdminIsClosedWithoutARule(t *testing.T) {
+	c := Config{AdminUsers: map[string]bool{}}
+	if c.IsAdmin("anyone", []string{"statusdrop-admins"}) {
+		t.Fatal("no admin rule outside dev mode must not grant administration")
+	}
+	c.DevMode = true
+	if !c.IsAdmin("dev-user", nil) {
+		t.Fatal("dev mode without a rule administers, for local runs")
+	}
+	c = Config{AdminGroup: "statusdrop-admins", AdminUsers: map[string]bool{"jose": true}}
+	if c.IsAdmin("jose", []string{"other"}) {
+		t.Fatal("with an admin group, membership decides, not the user list")
+	}
+	if !c.IsAdmin("lab", []string{" StatusDrop-Admins "}) {
+		t.Fatal("the admin group compares trimmed and case-insensitively")
+	}
+}
