@@ -8,6 +8,8 @@ package tests
 
 import (
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -22,15 +24,18 @@ import (
 )
 
 type fakeProvider struct {
-	t             *testing.T
-	srv           *httptest.Server
-	key           *rsa.PrivateKey
-	mu            sync.Mutex
-	sub           string
-	groups        []string
-	idToken       string
-	accessToken   string
-	omitExpiresIn bool
+	t               *testing.T
+	srv             *httptest.Server
+	key             *rsa.PrivateKey
+	ecKey           *ecdsa.PrivateKey
+	useES256        bool
+	userInfoSubOnly bool
+	mu              sync.Mutex
+	sub             string
+	groups          []string
+	idToken         string
+	accessToken     string
+	omitExpiresIn   bool
 }
 
 func newFakeProvider(t *testing.T) *fakeProvider {
@@ -40,14 +45,36 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 		t.Fatalf("generate test key: %v", err)
 	}
 	fp := &fakeProvider{t: t, key: key, sub: "user-123", groups: []string{"ops-admins"}}
+	fp.start()
+	return fp
+}
+
+func newFakeES256Provider(t *testing.T) *fakeProvider {
+	t.Helper()
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate test EC key: %v", err)
+	}
+	fp := &fakeProvider{
+		t:               t,
+		ecKey:           ecKey,
+		useES256:        true,
+		userInfoSubOnly: true,
+		sub:             "user-123",
+		groups:          []string{"ops-admins"},
+	}
+	fp.start()
+	return fp
+}
+
+func (fp *fakeProvider) start() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", fp.serveDiscovery)
 	mux.HandleFunc("/jwks", fp.serveJWKS)
 	mux.HandleFunc("/token", fp.serveToken)
 	mux.HandleFunc("/userinfo", fp.serveUserinfo)
 	fp.srv = httptest.NewServer(mux)
-	t.Cleanup(fp.srv.Close)
-	return fp
+	fp.t.Cleanup(fp.srv.Close)
 }
 
 func (fp *fakeProvider) url() string { return fp.srv.URL }
@@ -63,6 +90,18 @@ func (fp *fakeProvider) serveDiscovery(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (fp *fakeProvider) serveJWKS(w http.ResponseWriter, _ *http.Request) {
+	if fp.useES256 {
+		xBytes := make([]byte, 32)
+		yBytes := make([]byte, 32)
+		fp.ecKey.PublicKey.X.FillBytes(xBytes)
+		fp.ecKey.PublicKey.Y.FillBytes(yBytes)
+		writeFakeJSON(w, map[string]any{"keys": []any{map[string]string{
+			"kty": "EC", "crv": "P-256", "kid": "eckey", "use": "sig", "alg": "ES256",
+			"x": base64.RawURLEncoding.EncodeToString(xBytes),
+			"y": base64.RawURLEncoding.EncodeToString(yBytes),
+		}}})
+		return
+	}
 	n := base64.RawURLEncoding.EncodeToString(fp.key.PublicKey.N.Bytes())
 	e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(fp.key.PublicKey.E)).Bytes())
 	writeFakeJSON(w, map[string]any{"keys": []any{map[string]string{
@@ -95,6 +134,10 @@ func (fp *fakeProvider) serveUserinfo(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad token", http.StatusUnauthorized)
 		return
 	}
+	if fp.userInfoSubOnly {
+		writeFakeJSON(w, map[string]any{"sub": fp.sub})
+		return
+	}
 	writeFakeJSON(w, map[string]any{"sub": fp.sub, "groups": fp.groups})
 }
 
@@ -115,19 +158,56 @@ func (fp *fakeProvider) mintIDToken(nonce, sub string) string {
 	})
 }
 
+func (fp *fakeProvider) mintAccessToken() string {
+	fp.t.Helper()
+	now := time.Now().Unix()
+	return fp.mint(map[string]any{
+		"iss": fp.url(), "sub": fp.sub, "aud": "authenticated",
+		"exp": now + 3600, "iat": now,
+		"groups": fp.groups,
+	})
+}
+
 // mintLogoutToken signs a back-channel logout token: no nonce by spec,
 // jti for anti-replay, sub and sid selecting the sessions to kill.
 func (fp *fakeProvider) mintLogoutToken(key *rsa.PrivateKey, sub, sid, jti string, iat int64) string {
-	return mintWithKey(fp.t, key, map[string]any{
+	claims := map[string]any{
 		"iss": fp.url(), "sub": sub, "aud": "test-client",
 		"iat": iat, "jti": jti, "sid": sid,
 		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}},
-	})
+	}
+	if key == nil && fp.useES256 {
+		return fp.mint(claims)
+	}
+	return mintWithKey(fp.t, key, claims)
 }
 
 func (fp *fakeProvider) mint(claims map[string]any) string {
 	fp.t.Helper()
+	if fp.useES256 {
+		return mintWithECKey(fp.t, fp.ecKey, claims)
+	}
 	return mintWithKey(fp.t, fp.key, claims)
+}
+
+func mintWithECKey(t *testing.T, key *ecdsa.PrivateKey, claims map[string]any) string {
+	t.Helper()
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"ES256","kid":"eckey","typ":"JWT"}`))
+	payloadBytes, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatalf("marshal claims: %v", err)
+	}
+	payload := base64.RawURLEncoding.EncodeToString(payloadBytes)
+	signing := header + "." + payload
+	digest := sha256.Sum256([]byte(signing))
+	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
+	if err != nil {
+		t.Fatalf("ecdsa sign: %v", err)
+	}
+	sig := make([]byte, 64)
+	r.FillBytes(sig[:32])
+	s.FillBytes(sig[32:])
+	return signing + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
 func mintWithKey(t *testing.T, key *rsa.PrivateKey, claims map[string]any) string {

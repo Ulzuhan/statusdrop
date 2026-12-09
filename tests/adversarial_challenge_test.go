@@ -534,7 +534,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 		// First 5 requests should pass under burst limit
 		for i := 1; i <= 5; i++ {
 			req := httptest.NewRequest(http.MethodGet, "/test", nil)
-			req.Header.Set("X-Forwarded-For", attackerIP)
+			req.RemoteAddr = attackerIP + ":12345"
 			rec := httptest.NewRecorder()
 			dummyHandler.ServeHTTP(rec, req)
 
@@ -545,7 +545,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 
 		// 6th request immediately after must be blocked with 429 Too Many Requests
 		req6 := httptest.NewRequest(http.MethodGet, "/test", nil)
-		req6.Header.Set("X-Forwarded-For", attackerIP)
+		req6.RemoteAddr = attackerIP + ":12345"
 		rec6 := httptest.NewRecorder()
 		dummyHandler.ServeHTTP(rec6, req6)
 
@@ -559,7 +559,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 		// Different IP should NOT be blocked (per-IP token bucket isolation)
 		legitimateIP := "203.0.113.51"
 		reqLegit := httptest.NewRequest(http.MethodGet, "/test", nil)
-		reqLegit.Header.Set("X-Forwarded-For", legitimateIP)
+		reqLegit.RemoteAddr = legitimateIP + ":12345"
 		recLegit := httptest.NewRecorder()
 		dummyHandler.ServeHTTP(recLegit, reqLegit)
 
@@ -579,7 +579,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 		// Send 60 requests: all should be accepted by rate limiter (resulting in 303 redirect to IdP).
 		for i := 1; i <= 60; i++ {
 			req := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
-			req.Header.Set("X-Forwarded-For", clientIP)
+			req.RemoteAddr = clientIP + ":12345"
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 
@@ -593,7 +593,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 
 		// 61st request must trigger rate limit: 429 Too Many Requests with Retry-After: 60
 		req61 := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
-		req61.Header.Set("X-Forwarded-For", clientIP)
+		req61.RemoteAddr = clientIP + ":12345"
 		rec61 := httptest.NewRecorder()
 		r.ServeHTTP(rec61, req61)
 
@@ -607,13 +607,39 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 		// Different client IP is still permitted
 		otherClientIP := "198.51.100.78"
 		reqOther := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
-		reqOther.Header.Set("X-Forwarded-For", otherClientIP)
+		reqOther.RemoteAddr = otherClientIP + ":12345"
 		recOther := httptest.NewRecorder()
 		r.ServeHTTP(recOther, reqOther)
 
 		if recOther.Code != http.StatusSeeOther {
 			t.Fatalf("request from unthrottled IP %s returned %d, want 303 See Other",
 				otherClientIP, recOther.Code)
+		}
+	})
+
+	t.Run("X-Forwarded-For Spoofing Cannot Bypass Rate Limiter", func(t *testing.T) {
+		fp := newFakeProvider(t)
+		r, _, _ := oidcRouter(t, fp, "ops-admins", "")
+
+		attackerRemote := "198.51.100.200:54321"
+		for i := 1; i <= 60; i++ {
+			req := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
+			req.RemoteAddr = attackerRemote
+			req.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i))
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("request %d returned %d, want 303 See Other", i, rec.Code)
+			}
+		}
+
+		req61 := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
+		req61.RemoteAddr = attackerRemote
+		req61.Header.Set("X-Forwarded-For", "203.0.113.250")
+		rec61 := httptest.NewRecorder()
+		r.ServeHTTP(rec61, req61)
+		if rec61.Code != http.StatusTooManyRequests {
+			t.Fatalf("61st spoofed-XFF request returned %d, want 429 Too Many Requests", rec61.Code)
 		}
 	})
 
@@ -626,7 +652,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 		// Send 60 requests to /auth/callback
 		for i := 1; i <= 60; i++ {
 			req := httptest.NewRequest(http.MethodGet, "/auth/callback?code=x&state=y", nil)
-			req.Header.Set("X-Forwarded-For", clientIP)
+			req.RemoteAddr = clientIP + ":12345"
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 
@@ -637,7 +663,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 
 		// 61st request must be 429
 		req61 := httptest.NewRequest(http.MethodGet, "/auth/callback?code=x&state=y", nil)
-		req61.Header.Set("X-Forwarded-For", clientIP)
+		req61.RemoteAddr = clientIP + ":12345"
 		rec61 := httptest.NewRecorder()
 		r.ServeHTTP(rec61, req61)
 
@@ -659,7 +685,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 		for i := 1; i <= 60; i++ {
 			req := httptest.NewRequest(http.MethodPost, "/api/auth/backchannel-logout", strings.NewReader("logout_token=dummy"))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			req.Header.Set("X-Forwarded-For", clientIP)
+			req.RemoteAddr = clientIP + ":12345"
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 
@@ -671,7 +697,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 		// 61st request must be 429
 		req61 := httptest.NewRequest(http.MethodPost, "/api/auth/backchannel-logout", strings.NewReader("logout_token=dummy"))
 		req61.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req61.Header.Set("X-Forwarded-For", clientIP)
+		req61.RemoteAddr = clientIP + ":12345"
 		rec61 := httptest.NewRecorder()
 		r.ServeHTTP(rec61, req61)
 
@@ -694,7 +720,7 @@ func TestAdversarialIPRateLimiting(t *testing.T) {
 		for _, path := range publicPaths {
 			for i := 1; i <= 65; i++ {
 				req := httptest.NewRequest(http.MethodGet, path, nil)
-				req.Header.Set("X-Forwarded-For", spamIP)
+				req.RemoteAddr = spamIP + ":12345"
 				rec := httptest.NewRecorder()
 				r.ServeHTTP(rec, req)
 

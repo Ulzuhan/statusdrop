@@ -25,6 +25,7 @@ func testProber(t *testing.T, failThreshold, okThreshold int) (*services.Prober,
 	}
 	t.Cleanup(func() { db.Close() })
 	p := services.NewProber(db, 30*time.Second, 2*time.Second, failThreshold, okThreshold, 90)
+	p.SetAllowPrivateTargets(true)
 	return p, db
 }
 
@@ -127,11 +128,11 @@ func TestProbeTCP(t *testing.T) {
 		}
 	}()
 
-	res := services.Probe("tcp", ln.Addr().String(), 2*time.Second)
+	res := services.ProbeWithOptions(context.Background(), "tcp", ln.Addr().String(), 2*time.Second, true)
 	if !res.OK {
 		t.Fatalf("tcp probe to a listening socket failed: %+v", res)
 	}
-	res = services.Probe("tcp", "127.0.0.1:1", 500*time.Millisecond)
+	res = services.ProbeWithOptions(context.Background(), "tcp", "127.0.0.1:1", 500*time.Millisecond, true)
 	if res.OK {
 		t.Fatalf("tcp probe to a closed port reported up")
 	}
@@ -157,7 +158,7 @@ func TestProbeHTTPDoesNotFollowRedirects(t *testing.T) {
 	}))
 	defer redirector.Close()
 
-	res := services.Probe("http", redirector.URL, 2*time.Second)
+	res := services.ProbeWithOptions(context.Background(), "http", redirector.URL, 2*time.Second, true)
 	if !res.OK {
 		t.Fatalf("3xx without following should count as up: %+v", res)
 	}
@@ -184,7 +185,7 @@ func TestProbeHTTPSendsCustomUserAgent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := services.Probe("http", srv.URL, 2*time.Second)
+	res := services.ProbeWithOptions(context.Background(), "http", srv.URL, 2*time.Second, true)
 	if !res.OK {
 		t.Fatalf("probe failed: %+v", res)
 	}
@@ -326,7 +327,7 @@ func TestProbeHTTPNonStandardStatusCode(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := services.ProbeHTTP(srv.URL, 2*time.Second)
+	res := services.ProbeHTTPWithOptions(context.Background(), srv.URL, 2*time.Second, true)
 	if res.OK {
 		t.Fatalf("expected 599 to be non-OK")
 	}
@@ -521,4 +522,139 @@ func TestProberContextCancellationClearsInFlightState(t *testing.T) {
 	// Fresh probe with background context must run smoothly without inFlight deadlock
 	freshCtx := context.Background()
 	p.ProbeAll(freshCtx)
+}
+
+func TestSSRFBlocksPrivateAndMetadataTargetsByDefault(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+
+	cases := []struct {
+		name   string
+		kind   string
+		target string
+	}{
+		{"http loopback", "http", srv.URL},
+		{"http cloud metadata", "http", "http://169.254.169.254/latest/meta-data/"},
+		{"http ipv4-mapped ipv6 loopback", "http", "http://[::ffff:127.0.0.1]:80/"},
+		{"tcp loopback", "tcp", ln.Addr().String()},
+		{"tcp ipv4-mapped ipv6 metadata", "tcp", "[::ffff:169.254.169.254]:80"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := services.Probe(tc.kind, tc.target, 500*time.Millisecond)
+			if res.OK {
+				t.Fatalf("expected SSRF protection to block %s (%s), but got OK", tc.name, tc.target)
+			}
+			if !strings.Contains(res.Err, services.ErrPrivateTargetBlocked.Error()) {
+				t.Fatalf("expected error containing %q, got %q", services.ErrPrivateTargetBlocked.Error(), res.Err)
+			}
+		})
+	}
+}
+
+func TestProberStartNonBlockingAndInFlight(t *testing.T) {
+	var slowHits atomic.Int32
+	unblockSlow := make(chan struct{})
+	slowStarted := make(chan struct{}, 1)
+
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		slowHits.Add(1)
+		select {
+		case slowStarted <- struct{}{}:
+		default:
+		}
+		<-unblockSlow
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slowSrv.Close()
+
+	fastSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer fastSrv.Close()
+
+	p, db := testProber(t, 2, 2)
+	slowMon, err := database.CreateMonitor(db, "slow-start", "http", slowSrv.URL, 10)
+	if err != nil {
+		t.Fatalf("create slow: %v", err)
+	}
+	fastMon, err := database.CreateMonitor(db, "fast-start", "http", fastSrv.URL, 10)
+	if err != nil {
+		t.Fatalf("create fast: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.Start(ctx)
+	}()
+
+	select {
+	case <-slowStarted:
+	case <-time.After(2 * time.Second):
+		close(unblockSlow)
+		cancel()
+		t.Fatal("timed out waiting for slow monitor probe to start")
+	}
+
+	// Even while slowSrv is blocked, fastMon must record its check quickly without waiting for slowSrv.
+	deadline := time.Now().Add(2 * time.Second)
+	fastUp := 0
+	for time.Now().Before(deadline) {
+		fastUp, _, _, _ = database.UptimeWindow(db, fastMon.ID, 0, time.Now().Unix()+60)
+		if fastUp >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if fastUp < 1 {
+		close(unblockSlow)
+		cancel()
+		<-done
+		t.Fatalf("fast monitor was blocked by slow monitor in Start()")
+	}
+
+	// Across 1s ticks while slowSrv is still blocked, inFlight prevents duplicate slow probes.
+	time.Sleep(1100 * time.Millisecond)
+	if got := slowHits.Load(); got != 1 {
+		close(unblockSlow)
+		cancel()
+		<-done
+		t.Fatalf("expected slowHits == 1 while in-flight, got %d", got)
+	}
+
+	close(unblockSlow)
+	deadline = time.Now().Add(2 * time.Second)
+	slowUp := 0
+	for time.Now().Before(deadline) {
+		slowUp, _, _, _ = database.UptimeWindow(db, slowMon.ID, 0, time.Now().Unix()+60)
+		if slowUp >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if slowUp < 1 {
+		t.Fatalf("expected slow monitor to record 1 up check after unblock, got %d", slowUp)
+	}
 }

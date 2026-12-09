@@ -22,21 +22,56 @@ type monitorStatus struct {
 	Kind          string             `json:"kind"`
 	Active        bool               `json:"active"`
 	Up            bool               `json:"up"`
+	Status        string             `json:"status"`
 	Up24h         int                `json:"up_24h"`
 	Down24h       int                `json:"down_24h"`
 	UptimePct     *float64           `json:"uptime_pct_24h"`
-	P95MS         int                `json:"p95_ms_24h"`
 	LatencyP9524h int                `json:"latency_p95_24h"`
 	Incident      *database.Incident `json:"incident"`
 }
 
+const uptimeCacheTTL = 5 * time.Second
+
+func (h *Handler) cachedUptime24h(now int64) (map[string]database.UptimeStats, error) {
+	ver := h.db.CheckVersion()
+	h.uptimeMu.Lock()
+	defer h.uptimeMu.Unlock()
+
+	if h.uptimeCache != nil && h.uptimeCacheVer == ver && time.Since(h.uptimeCacheAt) < uptimeCacheTTL {
+		return h.uptimeCache, nil
+	}
+	stats, err := database.UptimeWindowAll(h.db, now-86400, now)
+	if err != nil {
+		return nil, err
+	}
+	h.uptimeCache = stats
+	h.uptimeCacheVer = ver
+	h.uptimeCacheAt = time.Now()
+	return stats, nil
+}
+
 func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
-	monitors, err := database.ListMonitors(h.db)
+	if r.URL.Query().Get("sso") == "1" {
+		if sess, err := h.auth.GetSession(r); err == nil && sess != nil {
+			if sess.IsAdmin {
+				http.Redirect(w, r, "/admin", http.StatusFound)
+			} else {
+				http.Redirect(w, r, "/", http.StatusFound)
+			}
+			return
+		}
+		if h.cfg.IsOIDCConfigured() {
+			http.Redirect(w, r, "/auth/login", http.StatusFound)
+			return
+		}
+	}
+
+	monitors, err := database.ListPublicMonitors(h.db)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not list monitors")
 		return
 	}
-	open, err := database.ListOpenIncidents(h.db)
+	open, err := database.ListPublicOpenIncidents(h.db)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not list incidents")
 		return
@@ -123,7 +158,7 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 	if len(monitors) == 0 {
 		b.WriteString(`<p>Sin monitores todavía.</p>`)
 	} else {
-		uptimeByMon, err := database.UptimeWindowAll(h.db, now-86400, now)
+		uptimeByMon, err := h.cachedUptime24h(now)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", "could not read checks")
 			return
@@ -165,7 +200,7 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 	if isAllowedURL(h.cfg.EnrollURL) {
 		fmt.Fprintf(&b, ` &bull; <a href="%s" rel="noopener noreferrer">Registro</a>`, html.EscapeString(h.cfg.EnrollURL))
 	}
-	b.WriteString(`</span><span><a href="/admin/monitors">Admin</a></span></footer>`)
+	b.WriteString(`</span><span><a href="/admin">Admin</a></span></footer>`)
 	b.WriteString(`</body></html>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -176,12 +211,12 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) statusJSON(w http.ResponseWriter, r *http.Request) {
-	monitors, err := database.ListMonitors(h.db)
+	monitors, err := database.ListPublicMonitors(h.db)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not list monitors")
 		return
 	}
-	open, err := database.ListOpenIncidents(h.db)
+	open, err := database.ListPublicOpenIncidents(h.db)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not list incidents")
 		return
@@ -191,7 +226,7 @@ func (h *Handler) statusJSON(w http.ResponseWriter, r *http.Request) {
 		byMonitor[inc.MonitorID] = inc
 	}
 	now := time.Now().Unix()
-	uptimeByMon, err := database.UptimeWindowAll(h.db, now-86400, now)
+	uptimeByMon, err := h.cachedUptime24h(now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not read checks")
 		return
@@ -203,16 +238,25 @@ func (h *Handler) statusJSON(w http.ResponseWriter, r *http.Request) {
 		if ok {
 			up, down, p95 = stats.Up, stats.Down, stats.P95
 		}
+		inc := byMonitor[m.ID]
+		status := "no_data"
+		if m.Active != 1 {
+			status = "paused"
+		} else if inc != nil {
+			status = "incident"
+		} else if up+down > 0 {
+			status = "operational"
+		}
 		out = append(out, monitorStatus{
 			ID: m.ID, Name: m.Name, Kind: m.Kind,
 			Active:        m.Active == 1,
-			Up:            m.Active == 1 && byMonitor[m.ID] == nil,
+			Up:            m.Active == 1 && (up+down) > 0 && inc == nil,
+			Status:        status,
 			Up24h:         up,
 			Down24h:       down,
 			UptimePct:     database.Pct(up, down),
-			P95MS:         p95,
 			LatencyP9524h: p95,
-			Incident:      byMonitor[m.ID],
+			Incident:      inc,
 		})
 	}
 	if out == nil {
@@ -259,6 +303,10 @@ func (h *Handler) uptime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not read monitor")
 		return
 	}
+	if m.Public != 1 {
+		writeError(w, http.StatusNotFound, "not_found", "no such monitor")
+		return
+	}
 	days := parseDaysQuery(r)
 	series, err := database.DaySeries(h.db, m.ID, days, time.Now().Unix())
 	if err != nil {
@@ -285,6 +333,10 @@ func (h *Handler) badge(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not read monitor")
+		return
+	}
+	if m.Public != 1 {
+		writeError(w, http.StatusNotFound, "not_found", "no such monitor")
 		return
 	}
 	days := parseDaysQuery(r)

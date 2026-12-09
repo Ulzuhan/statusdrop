@@ -8,8 +8,16 @@ internet ──▶ reverse proxy (TLS) ──▶ 127.0.0.1:3468 ──▶ status
 ```
 
 StatusDrop is the exception to default-deny egress: allow 443 out to the
-targets you configure. Probes never follow
-redirects to private ranges.
+targets you configure. Probes never follow redirects, and `DialContext`
+blocks private, loopback, link-local, and cloud-metadata IP ranges by
+default (protecting against DNS rebinding). Set
+`STATUSDROP_ALLOW_PRIVATE_TARGETS=true` only if you intentionally monitor
+internal/intranet services.
+
+If StatusDrop runs behind a reverse proxy, set `STATUSDROP_TRUSTED_PROXIES`
+to the proxy IP/CIDR (for example `127.0.0.1` or `10.0.0.0/8`) so auth rate
+limiting extracts the real client IP from `X-Forwarded-For` right-to-left;
+otherwise forwarding headers are ignored to prevent IP spoofing.
 
 OIDC only guards `/admin`. Status page, `/api/status.json` and badges are public.
 
@@ -33,6 +41,12 @@ Supabase Auth (self-hosted GoTrue). Requirements, not options:
   back-channel logout URI `https://status.example.com/api/auth/backchannel-logout`.
 - Sessions live 12h absolute, no sliding renewal. Rotating
   `STATUSDROP_SESSION_SECRET` kills every session at once.
+
+- `STATUSDROP_SESSION_TTL_HOURS` (opcional, `1-24`, default `12`): vida absoluta de sesión.
+- `STATUSDROP_WEBHOOK_URL` / `STATUSDROP_WEBHOOK_SECRET` (opcionales): notificaciones asíncronas `incident.opened`, `incident.closed`, `incident.updated` firmadas con HMAC-SHA256 (`X-StatusDrop-Signature`).
+- `STATUSDROP_ALLOW_PRIVATE_TARGETS` (default `false`): permite sondeos y webhooks hacia rangos privados/loopback si se monitoriza una intranet.
+- `STATUSDROP_TRUSTED_PROXIES`: CIDRs/IPs de reverse proxies confiables para extraer IP real desde `X-Forwarded-For`.
+- OIDC compatible con `ES256` y `RS256`, PKCE S256 y `client_secret_post`; lee `groups` desde `UserInfo` o, si el proveedor solo devuelve `sub` (Supabase GoTrue), desde el JWT `access_token` verificado contra JWKS.
 
 ```bash
 sudo install -d -m 0700 -o 10001 -g 10001 /srv/statusdrop/data

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Ulzuhan/statusdrop/internal/config"
+	"golang.org/x/oauth2"
 )
 
 func TestSealAndOpenSeal(t *testing.T) {
@@ -154,5 +155,34 @@ func TestGetSessionExpiredOrTampered(t *testing.T) {
 	_, err := as.GetSession(req)
 	if err == nil {
 		t.Fatalf("expected error for expired session cookie")
+	}
+}
+
+func TestHandleCallbackRejectsUnsealedStateInDevMode(t *testing.T) {
+	cfg := &config.Config{
+		DevMode:       true,
+		Host:          "127.0.0.1",
+		OIDCIssuerURL: "https://issuer.example.com",
+		OIDCClientID:  "statusdrop",
+		SessionSecret: []byte("test-session-secret-32-bytes-long!!"),
+	}
+	as := NewAuthService(cfg, nil)
+	as.oauth2Config = &oauth2.Config{}
+
+	req := httptest.NewRequest(http.MethodGet, "/auth/callback?code=c&state=plain-state", nil)
+	req.AddCookie(&http.Cookie{Name: StateCookieName, Value: "plain-state:plain-nonce:plain-verifier"})
+	if _, err := as.HandleCallback(req); err == nil {
+		t.Fatalf("expected HandleCallback to reject unsealed state cookie even in DevMode")
+	}
+
+	// Sealed state missing PKCE verifier (only 2 parts) must also be rejected.
+	sealedTwoParts, err := as.seal([]byte("state-only:nonce-only"))
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	req2 := httptest.NewRequest(http.MethodGet, "/auth/callback?code=c&state=state-only", nil)
+	req2.AddCookie(&http.Cookie{Name: StateCookieName, Value: sealedTwoParts})
+	if _, err := as.HandleCallback(req2); err == nil {
+		t.Fatalf("expected HandleCallback to reject state cookie without PKCE verifier")
 	}
 }

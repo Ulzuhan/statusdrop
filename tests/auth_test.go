@@ -146,11 +146,17 @@ func TestRequiredGroupEnforcedAtLogin(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
 	login := httptest.NewRecorder()
 	r.ServeHTTP(login, req)
+	if login.Code != http.StatusSeeOther {
+		t.Fatalf("login = %d, want 303", login.Code)
+	}
 	var stateCookie *http.Cookie
 	for _, c := range login.Result().Cookies() {
 		if c.Name == "statusdrop_oidc_state" {
 			stateCookie = c
 		}
+	}
+	if stateCookie == nil {
+		t.Fatalf("missing statusdrop_oidc_state cookie on /auth/login response")
 	}
 	loc := login.Header().Get("Location")
 	u, err := url.Parse(loc)
@@ -293,11 +299,17 @@ func TestCallbackRejectsCSRFAndEmptyCode(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
 	login := httptest.NewRecorder()
 	r.ServeHTTP(login, req)
+	if login.Code != http.StatusSeeOther {
+		t.Fatalf("login = %d, want 303", login.Code)
+	}
 	var stateCookie *http.Cookie
 	for _, c := range login.Result().Cookies() {
 		if c.Name == "statusdrop_oidc_state" {
 			stateCookie = c
 		}
+	}
+	if stateCookie == nil {
+		t.Fatalf("missing statusdrop_oidc_state cookie on /auth/login response")
 	}
 	// Wrong state: possible CSRF.
 	cb := httptest.NewRequest(http.MethodGet, "/auth/callback?code=x&state=wrong", nil)
@@ -459,5 +471,111 @@ func TestOIDCCallbackRFC6749ErrorHandling(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, "access_denied") || !strings.Contains(body, "user_denied_consent") {
 		t.Fatalf("expected error description in response body, got: %q", body)
+	}
+}
+
+func TestES256GoTrueStyleAccessTokenGroupsAndSSOQuery(t *testing.T) {
+	fp := newFakeES256Provider(t)
+	fp.groups = []string{"statusdrop", "statusdrop-admins"}
+	r, _, _ := oidcRouter(t, fp, "statusdrop-admins", "statusdrop")
+
+	// ?sso=1 without session redirects to /auth/login
+	ssoAnon := httptest.NewRecorder()
+	r.ServeHTTP(ssoAnon, httptest.NewRequest(http.MethodGet, "/?sso=1", nil))
+	if ssoAnon.Code != http.StatusFound || ssoAnon.Header().Get("Location") != "/auth/login" {
+		t.Fatalf("GET /?sso=1 unauthenticated = %d loc=%q, want 302 -> /auth/login", ssoAnon.Code, ssoAnon.Header().Get("Location"))
+	}
+
+	// Drive login with ES256 id_token + ES256 access_token carrying groups, UserInfo returning only sub
+	req := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
+	login := httptest.NewRecorder()
+	r.ServeHTTP(login, req)
+	if login.Code != http.StatusSeeOther {
+		t.Fatalf("login = %d, want 303", login.Code)
+	}
+	var stateCookie *http.Cookie
+	for _, c := range login.Result().Cookies() {
+		if c.Name == "statusdrop_oidc_state" {
+			stateCookie = c
+		}
+	}
+	u, err := url.Parse(login.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("parse location: %v", err)
+	}
+	fp.mu.Lock()
+	fp.accessToken = fp.mintAccessToken()
+	fp.idToken = fp.mintIDToken(u.Query().Get("nonce"), fp.sub)
+	fp.mu.Unlock()
+
+	cb := httptest.NewRequest(http.MethodGet, "/auth/callback?code=es256-code&state="+u.Query().Get("state"), nil)
+	cb.AddCookie(stateCookie)
+	cbRec := httptest.NewRecorder()
+	r.ServeHTTP(cbRec, cb)
+	if cbRec.Code != http.StatusSeeOther {
+		t.Fatalf("ES256 callback = %d, want 303: %s", cbRec.Code, cbRec.Body.String())
+	}
+
+	var sessionCookie string
+	for _, c := range cbRec.Result().Cookies() {
+		if c.Name == "statusdrop_session" {
+			sessionCookie = c.Name + "=" + c.Value
+		}
+	}
+	if sessionCookie == "" {
+		t.Fatalf("missing session cookie after ES256 callback")
+	}
+
+	// Admin endpoint works with groups extracted from ES256 access_token
+	if rec := authed(t, r, http.MethodGet, "/admin/monitors", sessionCookie); rec.Code != http.StatusOK {
+		t.Fatalf("admin monitors with ES256 access_token groups = %d, want 200", rec.Code)
+	}
+
+	// ?sso=1 with authenticated admin session redirects to /admin
+	ssoAuthed := httptest.NewRecorder()
+	ssoReq := httptest.NewRequest(http.MethodGet, "/?sso=1", nil)
+	ssoReq.Header.Set("Cookie", sessionCookie)
+	r.ServeHTTP(ssoAuthed, ssoReq)
+	if ssoAuthed.Code != http.StatusFound || ssoAuthed.Header().Get("Location") != "/admin" {
+		t.Fatalf("GET /?sso=1 authenticated = %d loc=%q, want 302 -> /admin", ssoAuthed.Code, ssoAuthed.Header().Get("Location"))
+	}
+
+	// ES256 back-channel logout revokes session
+	logoutToken := fp.mintLogoutToken(nil, fp.sub, "sid-1", "es256-jti-1", time.Now().Unix())
+	bcReq := httptest.NewRequest(http.MethodPost, "/api/auth/backchannel-logout", strings.NewReader("logout_token="+url.QueryEscape(logoutToken)))
+	bcReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	bcRec := httptest.NewRecorder()
+	r.ServeHTTP(bcRec, bcReq)
+	if bcRec.Code != http.StatusOK {
+		t.Fatalf("ES256 backchannel logout = %d, want 200", bcRec.Code)
+	}
+
+	if rec := authed(t, r, http.MethodGet, "/admin/monitors", sessionCookie); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after ES256 backchannel logout, got %d", rec.Code)
+	}
+
+	// User missing required group in access_token is rejected
+	fp2 := newFakeES256Provider(t)
+	fp2.groups = []string{"other-group"}
+	r2, _, _ := oidcRouter(t, fp2, "statusdrop-admins", "statusdrop")
+	l2 := httptest.NewRecorder()
+	r2.ServeHTTP(l2, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+	var sc2 *http.Cookie
+	for _, c := range l2.Result().Cookies() {
+		if c.Name == "statusdrop_oidc_state" {
+			sc2 = c
+		}
+	}
+	u2, _ := url.Parse(l2.Header().Get("Location"))
+	fp2.mu.Lock()
+	fp2.accessToken = fp2.mintAccessToken()
+	fp2.idToken = fp2.mintIDToken(u2.Query().Get("nonce"), fp2.sub)
+	fp2.mu.Unlock()
+	cb2 := httptest.NewRequest(http.MethodGet, "/auth/callback?code=x&state="+u2.Query().Get("state"), nil)
+	cb2.AddCookie(sc2)
+	cb2Rec := httptest.NewRecorder()
+	r2.ServeHTTP(cb2Rec, cb2)
+	if cb2Rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing required group in ES256 access_token, got %d", cb2Rec.Code)
 	}
 }
