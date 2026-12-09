@@ -1278,3 +1278,41 @@ func TestAdminDualVisibilityChecksHistoryAndEditUI(t *testing.T) {
 		t.Fatalf("did not expect internal monitor in ?visibility=public monitors table")
 	}
 }
+
+func TestNewMonitorsArePrivateUnlessSaidPublic(t *testing.T) {
+	r, _, db := testRouterDev(t)
+
+	rec := doJSON(t, r, http.MethodPost, "/admin/monitors", map[string]any{
+		"name": "API default", "kind": "http", "target": "https://example.com", "interval_s": 30,
+	})
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"public":0`) {
+		t.Fatalf("API create without public = %d %s, want 201 and public 0", rec.Code, rec.Body.String())
+	}
+
+	form := func(values string) int {
+		req := httptest.NewRequest(http.MethodPost, "/admin/ui/monitors", strings.NewReader(values))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := form("name=Form+default&kind=http&target=https%3A%2F%2Fexample.org"); code != http.StatusSeeOther {
+		t.Fatalf("form create without public = %d, want 303", code)
+	}
+	if code := form("name=Form+public&kind=http&target=https%3A%2F%2Fexample.net&public=1"); code != http.StatusSeeOther {
+		t.Fatalf("form create with public=1 = %d, want 303", code)
+	}
+
+	public, err := database.ListPublicMonitors(db)
+	if err != nil {
+		t.Fatalf("ListPublicMonitors: %v", err)
+	}
+	if len(public) != 1 || public[0].Name != "Form public" {
+		t.Fatalf("only the monitor created public may be public, got %+v", public)
+	}
+
+	rec = doJSON(t, r, http.MethodGet, "/admin", nil)
+	if !strings.Contains(rec.Body.String(), `<select name="public"><option value="0" selected>`) {
+		t.Fatalf("the create form must offer private first and selected")
+	}
+}
