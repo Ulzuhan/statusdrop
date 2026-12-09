@@ -51,19 +51,12 @@ func (h *Handler) cachedUptime24h(now int64) (map[string]database.UptimeStats, e
 }
 
 func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
+	// ?sso=1 is how the other KaiCorp tools open this one for a signed-in
+	// user. The only signed-in screen here is /admin, which signs in first
+	// when there is no session.
 	if r.URL.Query().Get("sso") == "1" {
-		if sess, err := h.auth.GetSession(r); err == nil && sess != nil {
-			if sess.IsAdmin {
-				http.Redirect(w, r, "/admin", http.StatusFound)
-			} else {
-				http.Redirect(w, r, "/", http.StatusFound)
-			}
-			return
-		}
-		if h.cfg.IsOIDCConfigured() {
-			http.Redirect(w, r, "/auth/login", http.StatusFound)
-			return
-		}
+		http.Redirect(w, r, "/admin", http.StatusFound)
+		return
 	}
 
 	monitors, err := database.ListPublicMonitors(h.db)
