@@ -348,22 +348,21 @@ func TestLoginWithoutOIDC(t *testing.T) {
 	}
 }
 
-func TestOpenAdminBootstrapRule(t *testing.T) {
-	// No admin group and no admin users configured: any authenticated
-	// user administers, so a fresh install cannot lock out its first
-	// operator. The rule closes itself the moment a group is set.
+func TestNoAdminRuleMeansNoAdministrator(t *testing.T) {
+	// No admin group and no admin users: config.Load refuses to start
+	// such a deployment, and if one is built by hand anyway, a signed-in
+	// user still does not administer.
 	fp := newFakeProvider(t)
 	fp.groups = []string{}
 	r, _, _ := oidcRouter(t, fp, "", "")
 	cookie := loginFlow(t, r, fp)
-	if rec := authed(t, r, http.MethodGet, "/admin/monitors", cookie); rec.Code != http.StatusOK {
-		t.Fatalf("bootstrap admin = %d, want 200", rec.Code)
+	if rec := authed(t, r, http.MethodGet, "/admin/monitors", cookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("admin without an admin rule = %d, want 403", rec.Code)
 	}
-	// /auth/me must report is_admin: true
 	if rec := authed(t, r, http.MethodGet, "/auth/me", cookie); rec.Code != http.StatusOK {
 		t.Fatalf("me = %d, want 200", rec.Code)
-	} else if !strings.Contains(rec.Body.String(), `"is_admin":true`) {
-		t.Fatalf("me in bootstrap mode must have is_admin: true, got: %s", rec.Body.String())
+	} else if !strings.Contains(rec.Body.String(), `"is_admin":false`) {
+		t.Fatalf("me without an admin rule must have is_admin: false, got: %s", rec.Body.String())
 	}
 }
 
@@ -479,11 +478,18 @@ func TestES256GoTrueStyleAccessTokenGroupsAndSSOQuery(t *testing.T) {
 	fp.groups = []string{"statusdrop", "statusdrop-admins"}
 	r, _, _ := oidcRouter(t, fp, "statusdrop-admins", "statusdrop")
 
-	// ?sso=1 without session redirects to /auth/login
+	// ?sso=1 without session goes to /admin, which sends a browser to sign in
 	ssoAnon := httptest.NewRecorder()
 	r.ServeHTTP(ssoAnon, httptest.NewRequest(http.MethodGet, "/?sso=1", nil))
-	if ssoAnon.Code != http.StatusFound || ssoAnon.Header().Get("Location") != "/auth/login" {
-		t.Fatalf("GET /?sso=1 unauthenticated = %d loc=%q, want 302 -> /auth/login", ssoAnon.Code, ssoAnon.Header().Get("Location"))
+	if ssoAnon.Code != http.StatusFound || ssoAnon.Header().Get("Location") != "/admin" {
+		t.Fatalf("GET /?sso=1 unauthenticated = %d loc=%q, want 302 -> /admin", ssoAnon.Code, ssoAnon.Header().Get("Location"))
+	}
+	adminAnon := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	adminAnon.Header.Set("Accept", "text/html")
+	adminAnonRec := httptest.NewRecorder()
+	r.ServeHTTP(adminAnonRec, adminAnon)
+	if adminAnonRec.Code != http.StatusSeeOther || adminAnonRec.Header().Get("Location") != "/auth/login" {
+		t.Fatalf("GET /admin from a browser without session = %d loc=%q, want 303 -> /auth/login", adminAnonRec.Code, adminAnonRec.Header().Get("Location"))
 	}
 
 	// Drive login with ES256 id_token + ES256 access_token carrying groups, UserInfo returning only sub
@@ -512,8 +518,8 @@ func TestES256GoTrueStyleAccessTokenGroupsAndSSOQuery(t *testing.T) {
 	cb.AddCookie(stateCookie)
 	cbRec := httptest.NewRecorder()
 	r.ServeHTTP(cbRec, cb)
-	if cbRec.Code != http.StatusSeeOther {
-		t.Fatalf("ES256 callback = %d, want 303: %s", cbRec.Code, cbRec.Body.String())
+	if cbRec.Code != http.StatusSeeOther || cbRec.Header().Get("Location") != "/admin" {
+		t.Fatalf("ES256 callback = %d loc=%q, want 303 -> /admin: %s", cbRec.Code, cbRec.Header().Get("Location"), cbRec.Body.String())
 	}
 
 	var sessionCookie string

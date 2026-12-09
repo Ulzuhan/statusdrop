@@ -361,3 +361,19 @@ func TestLegacyMigrationAddsPublicColumnAndVisibilityQueries(t *testing.T) {
 		t.Fatalf("expected latest check for priv, got %+v (err=%v)", latestMap, err)
 	}
 }
+
+func TestANewStoreCreatesMonitorsPrivateByDefault(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO monitor(id, name, kind, target, interval_s, active, created_at)
+		VALUES('raw-1', 'Raw', 'http', 'https://example.com', 30, 1, 1700000000);`); err != nil {
+		t.Fatalf("insert without public: %v", err)
+	}
+	m, err := GetMonitor(db, "raw-1")
+	if err != nil || m.Public != 0 {
+		t.Fatalf("a row without public in a new store = %+v (err=%v), want public 0", m, err)
+	}
+}

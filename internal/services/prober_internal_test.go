@@ -288,6 +288,13 @@ func TestMonitorIntervalAndPrivateIPHelpers(t *testing.T) {
 		netip.MustParseAddr("0.1.2.3"),
 		netip.MustParseAddr("224.0.0.1"),
 		netip.MustParseAddr("::ffff:127.0.0.1"),
+		netip.MustParseAddr("192.0.0.170"),
+		netip.MustParseAddr("198.18.0.1"),
+		netip.MustParseAddr("198.19.255.254"),
+		netip.MustParseAddr("240.0.0.1"),
+		netip.MustParseAddr("64:ff9b::a00:1"),
+		netip.MustParseAddr("64:ff9b:1::1"),
+		netip.MustParseAddr("2002:a00:1::1"),
 	}
 	for _, addr := range privateCases {
 		if !isPrivateOrReservedAddr(addr) {
@@ -298,6 +305,9 @@ func TestMonitorIntervalAndPrivateIPHelpers(t *testing.T) {
 	publicCases := []netip.Addr{
 		netip.MustParseAddr("8.8.8.8"),
 		netip.MustParseAddr("2606:4700:4700::1111"),
+		netip.MustParseAddr("192.0.1.1"),
+		netip.MustParseAddr("198.20.0.1"),
+		netip.MustParseAddr("223.255.255.254"),
 	}
 	for _, addr := range publicCases {
 		if isPrivateOrReservedAddr(addr) {
@@ -313,5 +323,21 @@ func TestMonitorIntervalAndPrivateIPHelpers(t *testing.T) {
 	}
 	if err := safeDialControl("tcp", "8.8.8.8:443", nil); err != nil {
 		t.Fatalf("expected public IP 8.8.8.8:443 to pass safeDialControl, got %v", err)
+	}
+}
+
+func TestProbeAndWebhookClientsIgnoreProxyEnvironment(t *testing.T) {
+	// A proxy would be the address the dial guard checks, not the target.
+	t.Setenv("HTTPS_PROXY", "http://10.0.0.1:3128")
+	t.Setenv("HTTP_PROXY", "http://10.0.0.1:3128")
+	clients := map[string]*http.Client{
+		"probes":         safeNoRedirectClient,
+		"private probes": allowPrivateNoRedirectClient,
+		"webhook":        newNoRedirectClient(false),
+	}
+	for name, client := range clients {
+		if client.Transport.(*http.Transport).Proxy != nil {
+			t.Errorf("%s client uses a proxy function", name)
+		}
 	}
 }

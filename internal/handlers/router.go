@@ -47,6 +47,8 @@ func NewRouterWithNotifier(cfg *config.Config, db *database.DB, authService *aut
 
 	r.Get("/healthz", h.healthz)
 	r.Head("/healthz", h.healthz)
+	r.Get("/static/kaicorp-mark.png", h.kaicorpMark)
+	r.Head("/static/kaicorp-mark.png", h.kaicorpMark)
 	r.Get("/robots.txt", h.robotsTXT)
 	r.Head("/robots.txt", h.robotsTXT)
 	r.Get("/", h.index)

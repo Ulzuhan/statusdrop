@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/rand"
+	"errors"
 	"log"
 	"net/netip"
 	"net/url"
@@ -23,15 +24,16 @@ type Config struct {
 	OIDCRedirectURI     string
 	EnrollURL           string
 	AccountURL          string
+	FooterLinks         bool
 	DBPath              string
 	AdminUsers          map[string]bool
 	AdminGroup          string
 	RequiredGroup       string
 	DevMode             bool
 	AllowPrivateTargets bool
+	WebhookAllowPrivate bool
 	TrustedProxies      []netip.Prefix
 	SessionTTLHours     int
-	AccountSessionURL   string
 	WebhookURL          string
 	WebhookSecret       string
 	WebhookTimeoutMS    int
@@ -48,25 +50,27 @@ func Load() *Config {
 		title = "StatusDrop"
 	}
 	cfg := &Config{
-		Title:               title,
-		Port:                getEnvAsInt("STATUSDROP_PORT", 3468),
-		Host:                getEnv("STATUSDROP_HOST", "0.0.0.0"),
-		PublicURL:           strings.TrimRight(getEnv("STATUSDROP_PUBLIC_URL", "http://localhost:3468"), "/"),
-		OIDCClientID:        getEnv("STATUSDROP_OIDC_CLIENT_ID", ""),
-		OIDCClientSecret:    getEnv("STATUSDROP_OIDC_CLIENT_SECRET", ""),
-		OIDCIssuerURL:       trimDiscoverySuffix(strings.TrimSpace(getEnv("STATUSDROP_OIDC_ISSUER", getEnv("STATUSDROP_OIDC_DISCOVERY_URL", "")))),
-		OIDCInternalBase:    strings.TrimRight(getEnv("STATUSDROP_OIDC_INTERNAL_BASE", ""), "/"),
-		OIDCRedirectURI:     getEnv("STATUSDROP_OIDC_REDIRECT_URI", "http://localhost:3468/auth/callback"),
-		EnrollURL:           getEnv("STATUSDROP_ENROLL_URL", ""),
-		AccountURL:          getEnv("STATUSDROP_ACCOUNT_URL", ""),
+		Title:            title,
+		Port:             getEnvAsInt("STATUSDROP_PORT", 3468),
+		Host:             getEnv("STATUSDROP_HOST", "0.0.0.0"),
+		PublicURL:        strings.TrimRight(getEnv("STATUSDROP_PUBLIC_URL", "http://localhost:3468"), "/"),
+		OIDCClientID:     getEnv("STATUSDROP_OIDC_CLIENT_ID", ""),
+		OIDCClientSecret: getEnv("STATUSDROP_OIDC_CLIENT_SECRET", ""),
+		OIDCIssuerURL:    trimDiscoverySuffix(strings.TrimSpace(getEnv("STATUSDROP_OIDC_ISSUER", getEnv("STATUSDROP_OIDC_DISCOVERY_URL", "")))),
+		OIDCInternalBase: strings.TrimRight(getEnv("STATUSDROP_OIDC_INTERNAL_BASE", ""), "/"),
+		OIDCRedirectURI:  getEnv("STATUSDROP_OIDC_REDIRECT_URI", "http://localhost:3468/auth/callback"),
+		EnrollURL:        getEnv("STATUSDROP_ENROLL_URL", ""),
+		AccountURL:       getEnv("STATUSDROP_ACCOUNT_URL", ""),
+		// KaiCorp Labs deployments set it: app switcher and footer of the family.
+		FooterLinks:         strings.TrimSpace(getEnv("KAICORP_FOOTER_LINKS", "")) != "",
 		DBPath:              getEnv("STATUSDROP_DB_PATH", "./data/statusdrop.db"),
-		AdminGroup:          getEnv("STATUSDROP_ADMIN_GROUP", ""),
+		AdminGroup:          strings.TrimSpace(getEnv("STATUSDROP_ADMIN_GROUP", "")),
 		RequiredGroup:       strings.TrimSpace(getEnv("STATUSDROP_REQUIRED_GROUP", "")),
 		DevMode:             getEnvAsBool("STATUSDROP_DEV_MODE", false),
 		AllowPrivateTargets: getEnvAsBool("STATUSDROP_ALLOW_PRIVATE_TARGETS", false),
+		WebhookAllowPrivate: getEnvAsBool("STATUSDROP_WEBHOOK_ALLOW_PRIVATE", false),
 		TrustedProxies:      parseTrustedProxies(getEnv("STATUSDROP_TRUSTED_PROXIES", "")),
 		SessionTTLHours:     getEnvAsInt("STATUSDROP_SESSION_TTL_HOURS", 12),
-		AccountSessionURL:   getEnv("STATUSDROP_ACCOUNT_SESSION_URL", ""),
 		WebhookURL:          getEnv("STATUSDROP_WEBHOOK_URL", ""),
 		WebhookSecret:       os.Getenv("STATUSDROP_WEBHOOK_SECRET"),
 		WebhookTimeoutMS:    getEnvAsInt("STATUSDROP_WEBHOOK_TIMEOUT_MS", 5000),
@@ -82,7 +86,6 @@ func Load() *Config {
 	}
 	cfg.AccountURL = validateHTTPURL("STATUSDROP_ACCOUNT_URL", cfg.AccountURL)
 	cfg.EnrollURL = validateHTTPURL("STATUSDROP_ENROLL_URL", cfg.EnrollURL)
-	cfg.AccountSessionURL = validateHTTPURL("STATUSDROP_ACCOUNT_SESSION_URL", cfg.AccountSessionURL)
 	cfg.WebhookURL = validateHTTPURL("STATUSDROP_WEBHOOK_URL", cfg.WebhookURL)
 	if cfg.SessionTTLHours < 1 {
 		cfg.SessionTTLHours = 1
@@ -135,7 +138,21 @@ func Load() *Config {
 	}
 
 	cfg.refuseUnsafeDevMode()
+	if err := cfg.adminProblem(); err != nil {
+		log.Fatalf("[FATAL] %v. Refusing to start.", err)
+	}
 	return cfg
+}
+
+// adminProblem says why this configuration would let every signed-in user
+// administer, or nil. With OIDC on, someone must be named: an admin group
+// (STATUSDROP_ADMIN_GROUP) or admin users (STATUSDROP_ADMIN_USERS). Dev mode
+// is exempt, so a local run never needs a provider group.
+func (c *Config) adminProblem() error {
+	if c.DevMode || !c.IsOIDCConfigured() || c.AdminGroup != "" || len(c.AdminUsers) > 0 {
+		return nil
+	}
+	return errors.New("OIDC is configured but neither STATUSDROP_ADMIN_GROUP nor STATUSDROP_ADMIN_USERS is set, so every signed-in user would administer")
 }
 
 func (c *Config) refuseUnsafeDevMode() {
@@ -190,6 +207,9 @@ func (c *Config) IsOIDCConfigured() bool {
 	return c.OIDCIssuerURL != "" && c.OIDCClientID != ""
 }
 
+// IsAdmin applies the admin group when there is one, otherwise the admin
+// users. With neither, only dev mode administers: Load refuses that
+// configuration with OIDC on, and this keeps the rule closed if it is reached.
 func (c *Config) IsAdmin(username string, groups []string) bool {
 	if c.AdminGroup != "" {
 		for _, g := range groups {
@@ -200,7 +220,7 @@ func (c *Config) IsAdmin(username string, groups []string) bool {
 		return false
 	}
 	if len(c.AdminUsers) == 0 {
-		return true
+		return c.DevMode
 	}
 	return c.AdminUsers[username]
 }
