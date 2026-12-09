@@ -212,7 +212,6 @@ func TestSessionTTLAndWebhookConfig(t *testing.T) {
 	t.Setenv("STATUSDROP_DEV_MODE", "true")
 	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
 	t.Setenv("STATUSDROP_SESSION_TTL_HOURS", "2")
-	t.Setenv("STATUSDROP_ACCOUNT_SESSION_URL", "https://account.example.com/api/session")
 	t.Setenv("STATUSDROP_WEBHOOK_URL", "https://hooks.example.com/status")
 	t.Setenv("STATUSDROP_WEBHOOK_SECRET", "top-secret-hmac")
 	t.Setenv("STATUSDROP_WEBHOOK_TIMEOUT_MS", "2500")
@@ -220,9 +219,6 @@ func TestSessionTTLAndWebhookConfig(t *testing.T) {
 	cfg := Load()
 	if cfg.SessionTTLHours != 2 {
 		t.Fatalf("SessionTTLHours = %d, want 2", cfg.SessionTTLHours)
-	}
-	if cfg.AccountSessionURL != "https://account.example.com/api/session" {
-		t.Fatalf("AccountSessionURL = %q", cfg.AccountSessionURL)
 	}
 	if cfg.WebhookURL != "https://hooks.example.com/status" {
 		t.Fatalf("WebhookURL = %q", cfg.WebhookURL)
@@ -248,5 +244,64 @@ func TestSessionTTLAndWebhookConfig(t *testing.T) {
 	cfgHigh := Load()
 	if cfgHigh.SessionTTLHours != 24 || cfgHigh.WebhookTimeoutMS != 30000 {
 		t.Fatalf("unexpected upper bounds clamping: %+v", cfgHigh)
+	}
+}
+
+func TestAnOIDCDeploymentMustNameItsAdministrators(t *testing.T) {
+	oidc := Config{OIDCIssuerURL: "https://account.example.com/auth/v1", OIDCClientID: "statusdrop", AdminUsers: map[string]bool{}}
+	cases := []struct {
+		name    string
+		mutate  func(*Config)
+		refused bool
+	}{
+		{"neither group nor users", func(*Config) {}, true},
+		{"admin group", func(c *Config) { c.AdminGroup = "statusdrop-admins" }, false},
+		{"admin users", func(c *Config) { c.AdminUsers = map[string]bool{"jose": true} }, false},
+		{"dev mode", func(c *Config) { c.DevMode = true }, false},
+		{"no OIDC", func(c *Config) { c.OIDCIssuerURL, c.OIDCClientID = "", "" }, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := oidc
+			tc.mutate(&c)
+			if err := c.adminProblem(); (err != nil) != tc.refused {
+				t.Fatalf("adminProblem() = %v, refused want %t", err, tc.refused)
+			}
+		})
+	}
+}
+
+func TestIsAdminIsClosedWithoutARule(t *testing.T) {
+	c := Config{AdminUsers: map[string]bool{}}
+	if c.IsAdmin("anyone", []string{"statusdrop-admins"}) {
+		t.Fatal("no admin rule outside dev mode must not grant administration")
+	}
+	c.DevMode = true
+	if !c.IsAdmin("dev-user", nil) {
+		t.Fatal("dev mode without a rule administers, for local runs")
+	}
+	c = Config{AdminGroup: "statusdrop-admins", AdminUsers: map[string]bool{"jose": true}}
+	if c.IsAdmin("jose", []string{"other"}) {
+		t.Fatal("with an admin group, membership decides, not the user list")
+	}
+	if !c.IsAdmin("lab", []string{" StatusDrop-Admins "}) {
+		t.Fatal("the admin group compares trimmed and case-insensitively")
+	}
+}
+
+func TestProbesAndWebhookOpenPrivateRangesSeparately(t *testing.T) {
+	t.Setenv("STATUSDROP_DEV_MODE", "true")
+	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
+	if cfg := Load(); cfg.AllowPrivateTargets || cfg.WebhookAllowPrivate {
+		t.Fatalf("both must default to false: probes %t, webhook %t", cfg.AllowPrivateTargets, cfg.WebhookAllowPrivate)
+	}
+	t.Setenv("STATUSDROP_ALLOW_PRIVATE_TARGETS", "true")
+	if cfg := Load(); !cfg.AllowPrivateTargets || cfg.WebhookAllowPrivate {
+		t.Fatalf("probes on must leave the webhook closed: probes %t, webhook %t", cfg.AllowPrivateTargets, cfg.WebhookAllowPrivate)
+	}
+	t.Setenv("STATUSDROP_ALLOW_PRIVATE_TARGETS", "false")
+	t.Setenv("STATUSDROP_WEBHOOK_ALLOW_PRIVATE", "true")
+	if cfg := Load(); cfg.AllowPrivateTargets || !cfg.WebhookAllowPrivate {
+		t.Fatalf("webhook on must leave probes closed: probes %t, webhook %t", cfg.AllowPrivateTargets, cfg.WebhookAllowPrivate)
 	}
 }

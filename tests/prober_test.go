@@ -60,7 +60,7 @@ func TestProberOpensAfterThresholdAndCloses(t *testing.T) {
 	if err != nil || open == nil {
 		t.Fatalf("after 3 consecutive failures: open=%v err=%v, want one open incident", open, err)
 	}
-	if wantTitle := m.Name + " presenta fallos"; open.Title != wantTitle {
+	if wantTitle := m.Name + " is failing"; open.Title != wantTitle {
 		t.Fatalf("incident title=%q, want %q", open.Title, wantTitle)
 	}
 

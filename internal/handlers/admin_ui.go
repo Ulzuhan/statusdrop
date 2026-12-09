@@ -18,16 +18,16 @@ import (
 )
 
 var adminUINotices = map[string]string{
-	"monitor_created": "Monitor creado correctamente.",
-	"monitor_updated": "Monitor actualizado correctamente.",
-	"monitor_deleted": "Monitor eliminado.",
-	"incident_opened": "Incidencia abierta.",
-	"incident_closed": "Incidencia cerrada.",
-	"note_added":      "Nota añadida a la incidencia.",
-	"invalid_input":   "Datos inválidos. Revisa los campos del formulario.",
-	"incident_exists": "Ya existe una incidencia abierta para ese monitor.",
-	"not_found":       "Recurso no encontrado.",
-	"internal_error":  "Error interno al procesar la operación.",
+	"monitor_created": "Monitor created.",
+	"monitor_updated": "Monitor updated.",
+	"monitor_deleted": "Monitor deleted.",
+	"incident_opened": "Incident opened.",
+	"incident_closed": "Incident closed.",
+	"note_added":      "Note added to the incident.",
+	"invalid_input":   "Invalid input. Check the form fields.",
+	"incident_exists": "That monitor already has an open incident.",
+	"not_found":       "Not found.",
+	"internal_error":  "Internal error while processing the request.",
 }
 
 func redirectAdminUI(w http.ResponseWriter, r *http.Request, queryKey, code string) {
@@ -36,7 +36,7 @@ func redirectAdminUI(w http.ResponseWriter, r *http.Request, queryKey, code stri
 
 func formatLatestCheck(c *database.Check) string {
 	if c == nil {
-		return "sin checks"
+		return "no checks yet"
 	}
 	if c.OK {
 		if c.Code > 0 {
@@ -90,16 +90,15 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="es"><head><meta charset="utf-8">` +
+	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8">` +
 		`<meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<meta name="color-scheme" content="light dark">` +
+		`<meta name="robots" content="noindex">` +
 		`<title>Admin — ` + html.EscapeString(h.cfg.Title) + `</title>` +
-		`<style>` +
-		`:root{color-scheme:light dark}` +
-		`body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:1040px;margin:2rem auto;padding:0 1rem;color:#222;background:#fff;line-height:1.5}` +
-		`header{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1.5rem;padding-bottom:1rem;border-bottom:1px solid #eee}` +
-		`h1{font-size:1.5rem;margin:0}h2{font-size:1.15rem;margin:2rem 0 0.75rem 0}` +
-		`.userbar,.filters{display:flex;align-items:center;gap:0.75rem;font-size:0.9rem;flex-wrap:wrap}` +
+		`<style>` + chromeCSS +
+		`body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:1040px;margin:2rem auto;padding:0 1rem;color:var(--text);background:#fff;line-height:1.5}` +
+		`h1{font-size:1.5rem;margin:0 0 1rem}h2{font-size:1.15rem;margin:2rem 0 0.75rem 0}` +
+		`.filters{display:flex;align-items:center;gap:0.75rem;font-size:0.9rem;flex-wrap:wrap}` +
 		`.notice{padding:0.75rem 1rem;border-radius:6px;margin-bottom:1rem;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534}` +
 		`.notice.err{background:#fff5f5;border-color:#fed7d7;color:#c53030}` +
 		`.badge{display:inline-block;padding:0.12rem 0.45rem;border-radius:4px;font-size:0.78rem;border:1px solid #d1d5db}` +
@@ -107,31 +106,38 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 		`.badge.priv{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}` +
 		`table{width:100%;border-collapse:collapse;margin-top:0.5rem}` +
 		`.table-wrap{overflow-x:auto}` +
-		`th,td{text-align:left;padding:0.55rem 0.65rem;border-bottom:1px solid #eee;vertical-align:middle}` +
-		`thead th{font-size:0.8rem;text-transform:uppercase;letter-spacing:0.04em;color:#666}` +
+		`th,td{text-align:left;padding:0.55rem 0.65rem;border-bottom:1px solid var(--line);vertical-align:middle}` +
+		`thead th{font-size:0.8rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-2)}` +
 		`form.inline{display:inline}` +
-		`form.card{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0.65rem;padding:1rem;border:1px solid #e5e7eb;border-radius:6px;margin-top:0.75rem;align-items:end}` +
+		`form.card{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0.65rem;padding:1rem;border:1px solid var(--line);border-radius:6px;margin-top:0.75rem;align-items:end}` +
 		`label{display:flex;flex-direction:column;font-size:0.82rem;gap:0.25rem}` +
 		`input,select,button{font:inherit;padding:0.4rem 0.6rem;border:1px solid #ccc;border-radius:4px;background:inherit;color:inherit}` +
 		`button{cursor:pointer;background:#f5f5f5}` +
 		`button.danger{color:#b91c1c;border-color:#fca5a5}` +
 		`.inc-item{border:1px solid #fed7d7;background:#fff5f5;border-radius:6px;padding:0.85rem 1rem;margin-bottom:0.75rem}` +
-		`.inc-closed{border:1px solid #e5e7eb;border-radius:6px;padding:0.65rem 1rem;margin-bottom:0.5rem;font-size:0.9rem}` +
+		`.inc-closed{border:1px solid var(--line);border-radius:6px;padding:0.65rem 1rem;margin-bottom:0.5rem;font-size:0.9rem}` +
 		`.inc-forms{display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.6rem}` +
 		`details{display:inline-block;margin-left:0.25rem}details summary{cursor:pointer;font-size:0.85rem}` +
 		`@media(prefers-color-scheme:dark){` +
-		`body{background:#121212;color:#e0e0e0}` +
-		`header,th,td,.inc-closed{border-color:#333}thead th{color:#aaa}` +
-		`form.card{border-color:#333}input,select,button{border-color:#444;background:#1e1e1e}` +
+		`body{background:#121212}` +
+		`input,select,button{border-color:#444;background:#1e1e1e}` +
 		`button{background:#252525}.notice{background:#132a1c;border-color:#235334;color:#86efac}` +
 		`.badge.pub{background:#132a1c;border-color:#235334;color:#86efac}` +
 		`.badge.priv{background:#172554;border-color:#1d4ed8;color:#93c5fd}` +
 		`.notice.err,.inc-item{background:#2d1515;border-color:#6b2121;color:#fca5a5}` +
 		`}` +
-		`</style></head><body>` +
-		`<header><div><h1>Panel de administración</h1><small><a href="/">Volver a la página pública</a></small></div>` +
-		`<div class="userbar"><span>Sesión: <strong>` + html.EscapeString(username) + `</strong></span>` +
-		`<form class="inline" method="POST" action="/auth/logout"><button type="submit">Cerrar sesión</button></form></div></header>`)
+		`</style></head><body>`)
+	var actions strings.Builder
+	actions.WriteString(`<span>Signed in as <strong>` + html.EscapeString(username) + `</strong></span>`)
+	if h.cfg.FooterLinks {
+		actions.WriteString(`<a href="` + kcAccountURL + `">Your tools</a>`)
+	}
+	if isAllowedURL(h.cfg.AccountURL) {
+		actions.WriteString(`<a href="` + html.EscapeString(h.cfg.AccountURL) + `" rel="noopener noreferrer">Your account</a>`)
+	}
+	actions.WriteString(`<form class="inline" method="POST" action="/auth/logout"><button type="submit">Sign out</button></form>`)
+	h.writeHeader(&b, true, `<a href="/" class="brand">`+html.EscapeString(h.cfg.Title)+`</a>`, actions.String())
+	b.WriteString(`<main><h1>Administration</h1>`)
 
 	if msgCode := r.URL.Query().Get("msg"); msgCode != "" {
 		if text, ok := adminUINotices[msgCode]; ok {
@@ -144,28 +150,28 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	b.WriteString(`<section><h2>Monitores</h2>` +
-		`<div class="filters"><span>Vista:</span>` +
-		`<a href="/admin">Todos</a> · ` +
-		`<a href="/admin?visibility=public">Públicos</a> · ` +
-		`<a href="/admin?visibility=internal">Internos</a></div>`)
+	b.WriteString(`<section><h2>Monitors</h2>` +
+		`<div class="filters"><span>View:</span>` +
+		`<a href="/admin">All</a> · ` +
+		`<a href="/admin?visibility=public">Public</a> · ` +
+		`<a href="/admin?visibility=internal">Internal</a></div>`)
 
 	if len(visibleMonitors) == 0 {
-		b.WriteString(`<p>No hay monitores para esta vista.</p>`)
+		b.WriteString(`<p>No monitors in this view.</p>`)
 	} else {
-		b.WriteString(`<div class="table-wrap"><table><thead><tr><th scope="col">Nombre</th><th scope="col">Visibilidad</th><th scope="col">Tipo</th><th scope="col">Objetivo</th><th scope="col">Último check</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead><tbody>`)
+		b.WriteString(`<div class="table-wrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Visibility</th><th scope="col">Kind</th><th scope="col">Target</th><th scope="col">Last check</th><th scope="col">State</th><th scope="col">Actions</th></tr></thead><tbody>`)
 		for _, m := range visibleMonitors {
-			stateLabel := "Activo"
-			toggleLabel := "Pausar"
+			stateLabel := "Active"
+			toggleLabel := "Pause"
 			if m.Active != 1 {
-				stateLabel = "Pausado"
-				toggleLabel = "Reanudar"
+				stateLabel = "Paused"
+				toggleLabel = "Resume"
 			}
-			visBadge := `<span class="badge pub">Público</span>`
-			visAction := "Hacer interno"
+			visBadge := `<span class="badge pub">Public</span>`
+			visAction := "Make internal"
 			if m.Public != 1 {
-				visBadge = `<span class="badge priv">Interno</span>`
-				visAction = "Hacer público"
+				visBadge = `<span class="badge priv">Internal</span>`
+				visAction = "Make public"
 			}
 			lastCheckStr := formatLatestCheck(latestChecks[m.ID])
 			pubSelected, privSelected := "", ""
@@ -180,17 +186,17 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 			} else {
 				httpSelected = " selected"
 			}
-			fmt.Fprintf(&b, `<tr><th scope="row">%s</th><td>%s</td><td>%s</td><td><code>%s</code></td><td>%s (<a href="/admin/monitors/%s/checks">historial</a>)</td><td>%s</td><td>`+
+			fmt.Fprintf(&b, `<tr><th scope="row">%s</th><td>%s</td><td>%s</td><td><code>%s</code></td><td>%s (<a href="/admin/monitors/%s/checks">history</a>)</td><td>%s</td><td>`+
 				`<form class="inline" method="POST" action="/admin/ui/monitors/%s/toggle"><button type="submit">%s</button></form> `+
 				`<form class="inline" method="POST" action="/admin/ui/monitors/%s/visibility"><button type="submit">%s</button></form> `+
-				`<form class="inline" method="POST" action="/admin/ui/monitors/%s/delete"><button class="danger" type="submit">Eliminar</button></form>`+
-				`<details><summary>Editar</summary><form class="card" method="POST" action="/admin/ui/monitors/%s/edit">`+
-				`<label>Nombre<input name="name" required maxlength="120" value="%s"></label>`+
-				`<label>Tipo<select name="kind"><option value="http"%s>http</option><option value="tcp"%s>tcp</option></select></label>`+
-				`<label>Objetivo<input name="target" required maxlength="2048" value="%s"></label>`+
-				`<label>Intervalo (s)<input name="interval_s" type="number" min="10" max="3600" value="%d"></label>`+
-				`<label>Visibilidad<select name="public"><option value="1"%s>Público</option><option value="0"%s>Interno</option></select></label>`+
-				`<button type="submit">Guardar</button></form></details>`+
+				`<form class="inline" method="POST" action="/admin/ui/monitors/%s/delete"><button class="danger" type="submit">Delete</button></form>`+
+				`<details><summary>Edit</summary><form class="card" method="POST" action="/admin/ui/monitors/%s/edit">`+
+				`<label>Name<input name="name" required maxlength="120" value="%s"></label>`+
+				`<label>Kind<select name="kind"><option value="http"%s>http</option><option value="tcp"%s>tcp</option></select></label>`+
+				`<label>Target<input name="target" required maxlength="2048" value="%s"></label>`+
+				`<label>Interval (s)<input name="interval_s" type="number" min="10" max="3600" value="%d"></label>`+
+				`<label>Visibility<select name="public"><option value="0"%s>Internal</option><option value="1"%s>Public</option></select></label>`+
+				`<button type="submit">Save</button></form></details>`+
 				`</td></tr>`,
 				html.EscapeString(m.Name), visBadge, html.EscapeString(m.Kind), html.EscapeString(m.Target),
 				html.EscapeString(lastCheckStr), html.EscapeString(m.ID), stateLabel,
@@ -198,22 +204,22 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 				html.EscapeString(m.ID), visAction,
 				html.EscapeString(m.ID),
 				html.EscapeString(m.ID), html.EscapeString(m.Name), httpSelected, tcpSelected,
-				html.EscapeString(m.Target), m.IntervalS, pubSelected, privSelected)
+				html.EscapeString(m.Target), m.IntervalS, privSelected, pubSelected)
 		}
 		b.WriteString(`</tbody></table></div>`)
 	}
 
 	fmt.Fprintf(&b, `<form class="card" method="POST" action="/admin/ui/monitors">`+
-		`<label>Nombre<input name="name" required maxlength="120" placeholder="API principal"></label>`+
-		`<label>Tipo<select name="kind"><option value="http">http</option><option value="tcp">tcp</option></select></label>`+
-		`<label>Objetivo<input name="target" required maxlength="2048" placeholder="https://example.com"></label>`+
-		`<label>Intervalo (s)<input name="interval_s" type="number" min="10" max="3600" value="%d"></label>`+
-		`<label>Visibilidad<select name="public"><option value="1">Público</option><option value="0">Interno</option></select></label>`+
-		`<button type="submit">Crear monitor</button></form></section>`, h.cfg.CheckIntervalS)
+		`<label>Name<input name="name" required maxlength="120" placeholder="Main API"></label>`+
+		`<label>Kind<select name="kind"><option value="http">http</option><option value="tcp">tcp</option></select></label>`+
+		`<label>Target<input name="target" required maxlength="2048" placeholder="https://example.com"></label>`+
+		`<label>Interval (s)<input name="interval_s" type="number" min="10" max="3600" value="%d"></label>`+
+		`<label>Visibility<select name="public"><option value="0" selected>Internal</option><option value="1">Public</option></select></label>`+
+		`<button type="submit">Create monitor</button></form></section>`, h.cfg.CheckIntervalS)
 
-	b.WriteString(`<section><h2>Incidencias activas</h2>`)
+	b.WriteString(`<section><h2>Active incidents</h2>`)
 	if len(open) == 0 {
-		b.WriteString(`<p>Sin incidencias abiertas.</p>`)
+		b.WriteString(`<p>No open incidents.</p>`)
 	} else {
 		for _, inc := range open {
 			srvName := inc.MonitorID
@@ -221,9 +227,9 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 			if m := monByID[inc.MonitorID]; m != nil {
 				srvName = m.Name
 				if m.Public == 1 {
-					visTag = ` <span class="badge pub">Público</span>`
+					visTag = ` <span class="badge pub">Public</span>`
 				} else {
-					visTag = ` <span class="badge priv">Interno</span>`
+					visTag = ` <span class="badge priv">Internal</span>`
 				}
 			}
 			var updates []database.IncidentUpdate
@@ -239,8 +245,8 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 			}
 			fmt.Fprintf(&b, `<div class="inc-item"><strong>%s:</strong> %s%s%s`+
 				`<div class="inc-forms">`+
-				`<form class="inline" method="POST" action="/admin/ui/incidents/%s/updates"><input name="message" required maxlength="500" placeholder="Nota de progreso"> <button type="submit">Añadir nota</button></form>`+
-				`<form class="inline" method="POST" action="/admin/ui/incidents/%s/close"><button type="submit">Cerrar incidencia</button></form>`+
+				`<form class="inline" method="POST" action="/admin/ui/incidents/%s/updates"><input name="message" required maxlength="500" placeholder="Progress note" aria-label="Progress note"> <button type="submit">Add note</button></form>`+
+				`<form class="inline" method="POST" action="/admin/ui/incidents/%s/close"><button type="submit">Close incident</button></form>`+
 				`</div></div>`,
 				html.EscapeString(srvName), html.EscapeString(inc.Title), visTag, notesHTML.String(),
 				html.EscapeString(inc.ID), html.EscapeString(inc.ID))
@@ -252,7 +258,7 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 		for _, m := range monitors {
 			fmt.Fprintf(&b, `<option value="%s">%s</option>`, html.EscapeString(m.ID), html.EscapeString(m.Name))
 		}
-		b.WriteString(`</select></label><label>Título<input name="title" required maxlength="200" placeholder="Degradación detectada"></label><button type="submit">Abrir incidencia</button></form>`)
+		b.WriteString(`</select></label><label>Title<input name="title" required maxlength="200" placeholder="Degraded performance"></label><button type="submit">Open incident</button></form>`)
 	}
 	b.WriteString(`</section>`)
 
@@ -266,7 +272,7 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(closed) > 0 {
-		b.WriteString(`<section><h2>Incidencias recientes cerradas</h2>`)
+		b.WriteString(`<section><h2>Recently closed incidents</h2>`)
 		for _, inc := range closed {
 			srvName := inc.MonitorID
 			if m := monByID[inc.MonitorID]; m != nil {
@@ -280,6 +286,8 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(`</section>`)
 	}
 
+	b.WriteString(`<p class="page-links"><a href="/">Public status page</a><a href="/api/status.json">Status API</a></p></main>`)
+	h.writeFooter(&b)
 	b.WriteString(`</body></html>`)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -303,7 +311,7 @@ func (h *Handler) adminUICreateMonitor(w http.ResponseWriter, r *http.Request) {
 		}
 		interval = v
 	}
-	pub := 1
+	pub := 0
 	if rawPub := strings.TrimSpace(r.PostFormValue("public")); rawPub != "" {
 		v, err := strconv.Atoi(rawPub)
 		if err != nil || (v != 0 && v != 1) {

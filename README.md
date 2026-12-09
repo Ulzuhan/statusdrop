@@ -1,28 +1,47 @@
 # StatusDrop
 
-**Status page + uptime en ~10MB.** Self-hosted, un binario Go, sin telemetría.
+**A status page and uptime monitor in ~10 MB.** Self-hosted, one Go binary,
+no telemetry.
 
 [![CI](https://github.com/Ulzuhan/statusdrop/actions/workflows/ci.yml/badge.svg)](https://github.com/Ulzuhan/statusdrop/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/go-1.27%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Uptime Kuma es Node pesado para decir "todo bien". StatusDrop: probes HTTP/TCP
-cada 30s, página pública sin JS, `/api/status.json`, badges SVG, incidentes.
+HTTP and TCP probes every 30 s, a public page with no JavaScript,
+`/api/status.json`, SVG badges and incidents with progress notes.
 
-## Estado
-
-**v0.6.0:** Modo dual (status page pública para monitores `public=1` + monitorización/alertas internas en `/admin` para `public=0` con historial de checks y webhooks HMAC-SHA256), compatibilidad OIDC completa con KaiCorp Labs GoTrue (`ES256`/`RS256`, `client_secret_post`, `groups` en `access_token`, `?sso=1`, `STATUSDROP_SESSION_TTL_HOURS`), subcomando `statusdrop health` y pipeline CI/CD v2 multi-arch sin rebuilds (`ubuntu-24.04` + `ubuntu-24.04-arm`, Trivy gate, atestación Sigstore y `release-auto`).
-Ver [CONTRATOS.md](CONTRATOS.md) y [CHANGELOG.md](CHANGELOG.md).
+- **Public or internal, per monitor.** The public page, the JSON API and the
+  badges show only monitors made public. Everything else, with its check
+  history, stays in `/admin`. New monitors start internal.
+- **Sign-in only for `/admin`,** through any OpenID Connect provider, limited
+  to an admin group or a list of users. StatusDrop refuses to start with OIDC
+  and no administrators named.
+- **Probes that cannot be aimed inward.** Private, loopback, link-local,
+  CGNAT, NAT64, 6to4 and other reserved ranges are blocked when the
+  connection is made, so DNS rebinding and redirects cannot reach them.
+- **Optional signed webhooks** for `incident.opened`, `incident.updated` and
+  `incident.closed`.
 
 ## Quick start
 
 ```bash
-cp .env.example .env
-make run                  # http://127.0.0.1:3468
+STATUSDROP_DEV_MODE=true STATUSDROP_HOST=127.0.0.1 make run   # http://127.0.0.1:3468
 ```
 
-NOTA egress: es la excepción a denegar salida por defecto — necesita 443
-saliente hacia los targets que configures. Ver [DEPLOYMENT.md](DEPLOYMENT.md).
+Dev mode with no OIDC signs you in as an administrator, and refuses to listen
+anywhere but loopback. For a real install, copy `.env.example` to `.env`, which
+`compose.yaml` reads, and follow [DEPLOYMENT.md](DEPLOYMENT.md).
+
+StatusDrop is the exception to a default-deny egress policy: it needs 443 out
+to the targets you configure. See [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Documentation
+
+- [DEPLOYMENT.md](DEPLOYMENT.md): running it, the identity provider, every
+  setting.
+- [CONTRACTS.md](CONTRACTS.md): routes, storage and prober behaviour.
+- [SECURITY.md](SECURITY.md): reporting a vulnerability.
+- [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

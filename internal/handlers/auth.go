@@ -27,7 +27,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 				UserID: "dev-user-id", Username: "dev-user",
 				Email: "dev@localhost", IsAdmin: true,
 			})
-			http.Redirect(w, r, "/", http.StatusSeeOther)
+			http.Redirect(w, r, "/admin", http.StatusSeeOther)
 			return
 		}
 		http.Error(w, "OIDC authentication is not configured on this server.", http.StatusServiceUnavailable)
@@ -87,7 +87,8 @@ func (h *AuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		Secure:   !h.cfg.DevMode,
 	})
 	log.Printf("[AUTH] User '%s' signed in via OIDC", session.Username)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	// Signing in is for administering: the public page needs no session.
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
 // Logout revokes server-side and clears the browser cookies. It does not

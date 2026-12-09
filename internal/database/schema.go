@@ -16,7 +16,7 @@ func (db *DB) Migrate() error {
 		`CREATE TABLE IF NOT EXISTS monitor (
 			id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'http',
 			target TEXT NOT NULL, interval_s INTEGER NOT NULL DEFAULT 30, active INTEGER NOT NULL DEFAULT 1,
-			public INTEGER NOT NULL DEFAULT 1,
+			public INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_monitor_created_at ON monitor(created_at ASC);`,
@@ -81,6 +81,8 @@ func (db *DB) Migrate() error {
 		return fmt.Errorf("inspect monitor columns: %w", err)
 	}
 	if !hasPublic {
+		// A store from before 0.6.0 only had public monitors: they stay
+		// public. A new store creates the column private by default above.
 		if _, err := tx.Exec(`ALTER TABLE monitor ADD COLUMN public INTEGER NOT NULL DEFAULT 1;`); err != nil {
 			return fmt.Errorf("add monitor.public column: %w", err)
 		}
