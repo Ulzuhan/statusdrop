@@ -1,14 +1,14 @@
 # StatusDrop — self-hosting example.
 #
-# Hardened by default. Pin by digest in production:
-#   image: ghcr.io/ulzuhan/statusdrop:0.4.16@sha256:<digest>
+# Hardened by default. Pin a release, and its digest in production:
+#   image: ghcr.io/ulzuhan/statusdrop:0.6.0@sha256:<digest>
 #
 # NOTE: StatusDrop is the exception to the default-deny egress policy:
 # it needs outbound 443 to probe the targets you configure.
 
 services:
   statusdrop:
-    image: ghcr.io/ulzuhan/statusdrop:latest
+    image: ghcr.io/ulzuhan/statusdrop:0.6.0
     container_name: statusdrop
     restart: unless-stopped
     init: true
@@ -33,7 +33,7 @@ services:
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3468/healthz"]
+      test: ["CMD", "statusdrop", "health"]
       interval: 30s
       timeout: 3s
       retries: 3

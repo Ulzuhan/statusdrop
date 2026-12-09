@@ -3,7 +3,7 @@ package database
 import "fmt"
 
 func (db *DB) Migrate() error {
-	queries := []string{
+	preQueries := []string{
 		`CREATE TABLE IF NOT EXISTS oidc_sessions (
 			id TEXT PRIMARY KEY, subject TEXT NOT NULL, sid TEXT NOT NULL,
 			username TEXT NOT NULL, access_token TEXT NOT NULL, expires_at INTEGER NOT NULL
@@ -16,6 +16,7 @@ func (db *DB) Migrate() error {
 		`CREATE TABLE IF NOT EXISTS monitor (
 			id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'http',
 			target TEXT NOT NULL, interval_s INTEGER NOT NULL DEFAULT 30, active INTEGER NOT NULL DEFAULT 1,
+			public INTEGER NOT NULL DEFAULT 1,
 			created_at INTEGER NOT NULL
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_monitor_created_at ON monitor(created_at ASC);`,
@@ -51,10 +52,41 @@ func (db *DB) Migrate() error {
 	}
 	defer tx.Rollback()
 
-	for _, q := range queries {
+	for _, q := range preQueries {
 		if _, err := tx.Exec(q); err != nil {
 			return fmt.Errorf("migration query failed (%s): %w", q, err)
 		}
+	}
+
+	hasPublic, err := func() (bool, error) {
+		rows, err := tx.Query(`PRAGMA table_info(monitor);`)
+		if err != nil {
+			return false, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var cid, notnull, pk int
+			var name, colType string
+			var dflt *string
+			if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk); err != nil {
+				return false, err
+			}
+			if name == "public" {
+				return true, nil
+			}
+		}
+		return false, rows.Err()
+	}()
+	if err != nil {
+		return fmt.Errorf("inspect monitor columns: %w", err)
+	}
+	if !hasPublic {
+		if _, err := tx.Exec(`ALTER TABLE monitor ADD COLUMN public INTEGER NOT NULL DEFAULT 1;`); err != nil {
+			return fmt.Errorf("add monitor.public column: %w", err)
+		}
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_monitor_public_created_at ON monitor(public, created_at ASC);`); err != nil {
+		return fmt.Errorf("create monitor public index: %w", err)
 	}
 	return tx.Commit()
 }

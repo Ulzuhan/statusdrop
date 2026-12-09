@@ -1,6 +1,7 @@
 package database
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -282,5 +283,81 @@ func TestIncidentQueries(t *testing.T) {
 	_, err = CloseIncident(db, inc1.ID, now+60)
 	if err != nil {
 		t.Fatalf("CloseIncident failed: %v", err)
+	}
+}
+
+func TestLegacyMigrationAddsPublicColumnAndVisibilityQueries(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+	rawSQL, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	_, err = rawSQL.Exec(`CREATE TABLE monitor (
+		id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'http',
+		target TEXT NOT NULL, interval_s INTEGER NOT NULL DEFAULT 30, active INTEGER NOT NULL DEFAULT 1,
+		created_at INTEGER NOT NULL
+	);`)
+	if err != nil {
+		t.Fatalf("create legacy monitor table: %v", err)
+	}
+	_, err = rawSQL.Exec(`INSERT INTO monitor(id, name, kind, target, interval_s, active, created_at)
+		VALUES('leg-1', 'Legacy Mon', 'http', 'https://example.com', 30, 1, 1700000000);`)
+	if err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	_ = rawSQL.Close()
+
+	db, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open migrated db failed: %v", err)
+	}
+	defer db.Close()
+
+	leg, err := GetMonitor(db, "leg-1")
+	if err != nil || leg.Public != 1 {
+		t.Fatalf("expected legacy monitor to default to public=1, got %+v (err=%v)", leg, err)
+	}
+
+	priv, err := CreateMonitorWithVisibility(db, "Internal DB", "tcp", "10.0.0.5:5432", 30, 0)
+	if err != nil {
+		t.Fatalf("CreateMonitorWithVisibility failed: %v", err)
+	}
+	if priv.Public != 0 {
+		t.Fatalf("expected priv.Public=0, got %d", priv.Public)
+	}
+
+	pubMons, err := ListPublicMonitors(db)
+	if err != nil || len(pubMons) != 1 || pubMons[0].ID != "leg-1" {
+		t.Fatalf("expected only leg-1 in ListPublicMonitors, got %+v (err=%v)", pubMons, err)
+	}
+
+	now := time.Now().Unix()
+	if _, err := CreateIncidentStrict(db, priv.ID, "Internal outage", now); err != nil {
+		t.Fatalf("open private incident: %v", err)
+	}
+	pubIncs, err := ListPublicOpenIncidents(db)
+	if err != nil || len(pubIncs) != 0 {
+		t.Fatalf("expected 0 public open incidents, got %+v (err=%v)", pubIncs, err)
+	}
+
+	// Update visibility to public and record checks
+	updated, err := UpdateMonitorFull(db, priv.ID, "Promoted DB", "tcp", "10.0.0.5:5432", 30, 1, 1)
+	if err != nil || updated.Public != 1 {
+		t.Fatalf("UpdateMonitorFull failed: %+v (err=%v)", updated, err)
+	}
+	if err := RecordCheck(db, priv.ID, now-10, false, 12, 0, "dial error"); err != nil {
+		t.Fatalf("RecordCheck 1: %v", err)
+	}
+	if err := RecordCheck(db, priv.ID, now, true, 5, 0, ""); err != nil {
+		t.Fatalf("RecordCheck 2: %v", err)
+	}
+
+	checks, err := ListChecksForMonitor(db, priv.ID, 10)
+	if err != nil || len(checks) != 2 || !checks[0].OK {
+		t.Fatalf("expected 2 checks newest first, got %+v (err=%v)", checks, err)
+	}
+	latestMap, err := LatestChecksAll(db)
+	if err != nil || latestMap[priv.ID] == nil || !latestMap[priv.ID].OK {
+		t.Fatalf("expected latest check for priv, got %+v (err=%v)", latestMap, err)
 	}
 }

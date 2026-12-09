@@ -7,18 +7,54 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/Ulzuhan/statusdrop/internal/auth"
+	"github.com/Ulzuhan/statusdrop/internal/buildinfo"
 	"github.com/Ulzuhan/statusdrop/internal/config"
 	"github.com/Ulzuhan/statusdrop/internal/database"
 	"github.com/Ulzuhan/statusdrop/internal/handlers"
 	"github.com/Ulzuhan/statusdrop/internal/services"
 )
 
+func healthEndpointFromEnv() string {
+	port := 3468
+	if raw := os.Getenv("STATUSDROP_PORT"); raw != "" {
+		if p, err := strconv.Atoi(raw); err == nil && p >= 1 && p <= 65535 {
+			port = p
+		}
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d/healthz", port)
+}
+
+func checkHealth(url string) error {
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
 func main() {
-	log.Println("StatusDrop v0.4.16 — Production Hardened Release (Security, Concurrency & Zero-JS UI)")
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println(buildinfo.Version)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "health" {
+		if err := checkHealth(healthEndpointFromEnv()); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
+	log.Printf("StatusDrop v%s — Dual Public/Admin Status Monitor", buildinfo.Version)
 
 	cfg := config.Load()
 
@@ -28,7 +64,14 @@ func main() {
 	}
 	defer db.Close()
 
-	router := handlers.NewRouter(cfg, db, auth.NewAuthService(cfg, db))
+	notifier := services.NewWebhookNotifier(
+		cfg.WebhookURL,
+		cfg.WebhookSecret,
+		time.Duration(cfg.WebhookTimeoutMS)*time.Millisecond,
+		cfg.AllowPrivateTargets,
+	)
+
+	router := handlers.NewRouterWithNotifier(cfg, db, auth.NewAuthService(cfg, db), notifier)
 
 	// In-process prober: one goroutine, single writer, stops with the server.
 	proberCtx, stopProber := context.WithCancel(context.Background())
@@ -38,6 +81,8 @@ func main() {
 		time.Duration(cfg.CheckIntervalS)*time.Second,
 		time.Duration(cfg.TimeoutMS)*time.Millisecond,
 		cfg.FailThreshold, cfg.OKThreshold, cfg.RetentionDays)
+	prober.SetAllowPrivateTargets(cfg.AllowPrivateTargets)
+	prober.SetNotifier(notifier)
 	go func() {
 		defer close(proberDone)
 		prober.Start(proberCtx)
@@ -78,6 +123,7 @@ func main() {
 	case <-time.After(5 * time.Second):
 		log.Println("[SHUTDOWN] Timed out waiting for prober to stop.")
 	}
+	notifier.Close()
 	services.CloseIdleTransport()
 	log.Println("[SHUTDOWN] StatusDrop stopped.")
 }
