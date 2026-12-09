@@ -17,7 +17,7 @@ SPEC.loader.exec_module(oci)
 SOURCE = "b" * 40
 
 
-def make_layout(base, arch="amd64", source=SOURCE, rollback=None):
+def make_layout(base, arch="amd64", source=SOURCE, rollback=None, version=None):
     (base / "blobs/sha256").mkdir(parents=True, exist_ok=True)
 
     def put(value):
@@ -28,6 +28,7 @@ def make_layout(base, arch="amd64", source=SOURCE, rollback=None):
 
     labels = {
         "org.opencontainers.image.revision": source,
+        "org.opencontainers.image.version": version or oci.RELEASE,
         "io.kaicorp.statusdrop.store-contract": oci.STORE_CONTRACT,
         "io.kaicorp.statusdrop.rollback-image": rollback or oci.ROLLBACK,
     }
@@ -92,6 +93,14 @@ class OCITests(unittest.TestCase):
         path.write_bytes(b"different bytes")
         with self.assertRaises(oci.Refused):
             self.verify()
+
+    def test_an_image_built_for_another_version_cannot_pass(self):
+        for version in ("dev", "9.9.9", "0.6"):
+            with self.subTest(version=version):
+                other = Path(self.tmp.name) / ("other-" + version)
+                _, _, digest, _ = make_layout(other, "amd64", version=version)
+                with patch.object(oci, "command", side_effect=fake_inspect), self.assertRaises(oci.Refused):
+                    oci.verify(other, digest, SOURCE, expected_arches=("amd64",))
 
     def test_merge_combines_amd64_and_arm64_and_rejects_tampering(self):
         arm_layout = Path(self.tmp.name) / "arm64"

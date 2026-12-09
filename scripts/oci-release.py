@@ -13,6 +13,8 @@ import tempfile
 REPOSITORY = "ghcr.io/ulzuhan/statusdrop"
 REPO_SLUG = "Ulzuhan/statusdrop"
 STORE_CONTRACT = "statusdrop-sqlite-v1"
+# The release this checkout builds; the image action stamps it on the binary and the image.
+RELEASE = (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 HEX = re.compile(r"[a-f0-9]{64}")
 SUPPORTED_ARCHES = ("amd64", "arm64")
@@ -135,6 +137,7 @@ def verify(layout, expected, source, expected_arches=SUPPORTED_ARCHES):
         labels = config.get("config", {}).get("Labels", {})
         if (config.get("architecture") != arch or config.get("os") != "linux"
                 or labels.get("org.opencontainers.image.revision") != source
+                or labels.get("org.opencontainers.image.version") != RELEASE
                 or labels.get("io.kaicorp.statusdrop.store-contract") != STORE_CONTRACT
                 or not valid_rollback_ref(ROLLBACK)
                 or labels.get("io.kaicorp.statusdrop.rollback-image") != ROLLBACK):

@@ -12,15 +12,22 @@ COPY cmd ./cmd
 COPY internal ./internal
 
 ARG TARGETARCH
+# The release in VERSION; the image action passes it, a local build says "dev".
+ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -trimpath \
-    -ldflags="-s -w" \
+    -ldflags="-s -w -X github.com/Ulzuhan/statusdrop/internal/buildinfo.Version=${VERSION}" \
     -o /out/statusdrop ./cmd/statusdrop
 
 # ==============================================================================
 # Production Runtime Stage (Hardened, Non-Root uid 10001, Minimal)
 # ==============================================================================
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
+
+LABEL org.opencontainers.image.title="StatusDrop" \
+      org.opencontainers.image.description="Self-hosted status page with a public view and an OIDC-protected admin" \
+      org.opencontainers.image.source="https://github.com/Ulzuhan/statusdrop" \
+      org.opencontainers.image.licenses="MIT"
 
 # Upgrade Alpine packages after the base tag and preserve uid 10001 for /data.
 RUN apk -U upgrade --no-cache \

@@ -12,13 +12,12 @@ import (
 	"time"
 
 	"github.com/Ulzuhan/statusdrop/internal/auth"
+	"github.com/Ulzuhan/statusdrop/internal/buildinfo"
 	"github.com/Ulzuhan/statusdrop/internal/config"
 	"github.com/Ulzuhan/statusdrop/internal/database"
 	"github.com/Ulzuhan/statusdrop/internal/handlers"
 	"github.com/Ulzuhan/statusdrop/internal/services"
 )
-
-const Version = "0.6.0"
 
 func healthEndpointFromEnv() string {
 	port := 3468
@@ -44,6 +43,10 @@ func checkHealth(url string) error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println(buildinfo.Version)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		if err := checkHealth(healthEndpointFromEnv()); err != nil {
 			os.Exit(1)
@@ -51,7 +54,7 @@ func main() {
 		return
 	}
 
-	log.Printf("StatusDrop v%s — Dual Public/Admin Status Monitor", Version)
+	log.Printf("StatusDrop v%s — Dual Public/Admin Status Monitor", buildinfo.Version)
 
 	cfg := config.Load()
 
