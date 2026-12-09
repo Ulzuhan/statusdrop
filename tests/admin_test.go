@@ -980,3 +980,301 @@ func TestConcurrentAddIncidentUpdateStress(t *testing.T) {
 		t.Fatalf("expected %d updates, got %d", numUpdates, len(updatesList))
 	}
 }
+
+func TestCrossOriginProtectionRejectsCrossSiteMutations(t *testing.T) {
+	r, _, db := testRouterDev(t)
+	m, err := database.CreateMonitor(db, "csrf-mon", "http", "https://example.com", 30)
+	if err != nil {
+		t.Fatalf("create monitor: %v", err)
+	}
+	inc, err := database.OpenIncident(db, m.ID, "Outage", time.Now().Unix())
+	if err != nil {
+		t.Fatalf("open incident: %v", err)
+	}
+
+	cases := []struct {
+		method string
+		path   string
+		body   string
+		ctype  string
+	}{
+		{http.MethodPost, "/auth/logout", "", ""},
+		{http.MethodPost, "/admin/incidents/" + inc.ID + "/close", "", ""},
+		{http.MethodPost, "/admin/monitors", `{"name":"x","kind":"http","target":"https://example.com"}`, "application/json"},
+		{http.MethodPost, "/admin/ui/monitors", "name=x&kind=http&target=https://example.com", "application/x-www-form-urlencoded"},
+	}
+
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if tc.ctype != "" {
+			req.Header.Set("Content-Type", tc.ctype)
+		}
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", "https://evil.example")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s %s with Sec-Fetch-Site=cross-site returned %d, want 403 Forbidden", tc.method, tc.path, rec.Code)
+		}
+	}
+}
+
+func TestAdminUIEndToEndFlow(t *testing.T) {
+	r, _, db := testRouterDev(t)
+
+	// 1. GET /admin renders HTML dashboard
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /admin = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("GET /admin Content-Type = %q, want text/html", ct)
+	}
+	if !strings.Contains(rec.Body.String(), `action="/auth/logout"`) {
+		t.Fatalf("GET /admin missing logout form")
+	}
+
+	// 2. Create monitor via UI form
+	formReq := httptest.NewRequest(http.MethodPost, "/admin/ui/monitors",
+		strings.NewReader("name=UI+Service&kind=http&target=https%3A%2F%2Fexample.com&interval_s=30"))
+	formReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	formRec := httptest.NewRecorder()
+	r.ServeHTTP(formRec, formReq)
+	if formRec.Code != http.StatusSeeOther || !strings.Contains(formRec.Header().Get("Location"), "msg=monitor_created") {
+		t.Fatalf("POST /admin/ui/monitors = %d loc=%q, want 303 msg=monitor_created", formRec.Code, formRec.Header().Get("Location"))
+	}
+
+	mons, err := database.ListMonitors(db)
+	if err != nil || len(mons) != 1 {
+		t.Fatalf("expected 1 monitor in db, got %d (err=%v)", len(mons), err)
+	}
+	monID := mons[0].ID
+
+	// 3. Toggle monitor pause/resume
+	toggleReq := httptest.NewRequest(http.MethodPost, "/admin/ui/monitors/"+monID+"/toggle", nil)
+	toggleRec := httptest.NewRecorder()
+	r.ServeHTTP(toggleRec, toggleReq)
+	if toggleRec.Code != http.StatusSeeOther {
+		t.Fatalf("toggle = %d, want 303", toggleRec.Code)
+	}
+	updatedMon, _ := database.GetMonitor(db, monID)
+	if updatedMon.Active != 0 {
+		t.Fatalf("expected monitor to be paused (active=0), got %d", updatedMon.Active)
+	}
+
+	// 4. Open incident via UI form
+	incReq := httptest.NewRequest(http.MethodPost, "/admin/ui/incidents",
+		strings.NewReader("monitor_id="+monID+"&title=Manual+Outage"))
+	incReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	incRec := httptest.NewRecorder()
+	r.ServeHTTP(incRec, incReq)
+	if incRec.Code != http.StatusSeeOther || !strings.Contains(incRec.Header().Get("Location"), "msg=incident_opened") {
+		t.Fatalf("open incident = %d loc=%q", incRec.Code, incRec.Header().Get("Location"))
+	}
+
+	openInc, err := database.OpenIncidentForMonitor(db, monID)
+	if err != nil || openInc == nil {
+		t.Fatalf("expected open incident, got %v (err=%v)", openInc, err)
+	}
+
+	// 5. Add incident update note via UI form
+	noteReq := httptest.NewRequest(http.MethodPost, "/admin/ui/incidents/"+openInc.ID+"/updates",
+		strings.NewReader("message=Working+on+fix"))
+	noteReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	noteRec := httptest.NewRecorder()
+	r.ServeHTTP(noteRec, noteReq)
+	if noteRec.Code != http.StatusSeeOther || !strings.Contains(noteRec.Header().Get("Location"), "msg=note_added") {
+		t.Fatalf("add note = %d loc=%q", noteRec.Code, noteRec.Header().Get("Location"))
+	}
+
+	// 6. Verify /admin/ renders monitor, incident, note, and notice
+	dashRec := httptest.NewRecorder()
+	r.ServeHTTP(dashRec, httptest.NewRequest(http.MethodGet, "/admin/?msg=note_added", nil))
+	if dashRec.Code != http.StatusOK {
+		t.Fatalf("GET /admin/ = %d, want 200", dashRec.Code)
+	}
+	dashBody := dashRec.Body.String()
+	if !strings.Contains(dashBody, "UI Service") || !strings.Contains(dashBody, "Manual Outage") || !strings.Contains(dashBody, "Working on fix") {
+		t.Fatalf("dashboard body missing monitor/incident/note:\n%s", dashBody)
+	}
+
+	// 7. Close incident via UI form
+	closeReq := httptest.NewRequest(http.MethodPost, "/admin/ui/incidents/"+openInc.ID+"/close", nil)
+	closeRec := httptest.NewRecorder()
+	r.ServeHTTP(closeRec, closeReq)
+	if closeRec.Code != http.StatusSeeOther || !strings.Contains(closeRec.Header().Get("Location"), "msg=incident_closed") {
+		t.Fatalf("close incident = %d loc=%q", closeRec.Code, closeRec.Header().Get("Location"))
+	}
+
+	// 8. Delete monitor via UI form
+	delReq := httptest.NewRequest(http.MethodPost, "/admin/ui/monitors/"+monID+"/delete", nil)
+	delRec := httptest.NewRecorder()
+	r.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusSeeOther || !strings.Contains(delRec.Header().Get("Location"), "msg=monitor_deleted") {
+		t.Fatalf("delete monitor = %d loc=%q", delRec.Code, delRec.Header().Get("Location"))
+	}
+}
+
+func TestAdminUIErrorAndEdgeBranches(t *testing.T) {
+	r, _, db := testRouterDev(t)
+
+	// Error banner rendering via known err query param
+	errBannerRec := httptest.NewRecorder()
+	r.ServeHTTP(errBannerRec, httptest.NewRequest(http.MethodGet, "/admin?err=invalid_input", nil))
+	if errBannerRec.Code != http.StatusOK || !strings.Contains(errBannerRec.Body.String(), `class="notice err" role="alert"`) {
+		t.Fatalf("expected error notice banner on GET /admin?err=invalid_input, got code=%d", errBannerRec.Code)
+	}
+
+	postForm := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Create monitor invalid interval & invalid fields
+	if rec := postForm("/admin/ui/monitors", "name=Test&kind=http&target=https://example.com&interval_s=not-a-number"); rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "err=invalid_input") {
+		t.Fatalf("invalid interval_s = %d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := postForm("/admin/ui/monitors", "name=&kind=http&target=bad"); rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "err=invalid_input") {
+		t.Fatalf("invalid monitor fields = %d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Missing monitor toggle & delete
+	if rec := postForm("/admin/ui/monitors/missing-id/toggle", ""); !strings.Contains(rec.Header().Get("Location"), "err=not_found") {
+		t.Fatalf("missing toggle loc=%q", rec.Header().Get("Location"))
+	}
+	if rec := postForm("/admin/ui/monitors/missing-id/delete", ""); !strings.Contains(rec.Header().Get("Location"), "err=not_found") {
+		t.Fatalf("missing delete loc=%q", rec.Header().Get("Location"))
+	}
+
+	// Toggle twice: pause (1->0) and resume (0->1)
+	m, err := database.CreateMonitor(db, "Toggle Mon", "http", "https://example.com", 30)
+	if err != nil {
+		t.Fatalf("create monitor: %v", err)
+	}
+	postForm("/admin/ui/monitors/"+m.ID+"/toggle", "")
+	postForm("/admin/ui/monitors/"+m.ID+"/toggle", "")
+	resumed, _ := database.GetMonitor(db, m.ID)
+	if resumed.Active != 1 {
+		t.Fatalf("expected monitor to resume to active=1, got %d", resumed.Active)
+	}
+
+	// Incident UI error branches
+	if rec := postForm("/admin/ui/incidents", "monitor_id=&title="); !strings.Contains(rec.Header().Get("Location"), "err=invalid_input") {
+		t.Fatalf("empty incident fields loc=%q", rec.Header().Get("Location"))
+	}
+	if rec := postForm("/admin/ui/incidents", "monitor_id=missing&title=Outage"); !strings.Contains(rec.Header().Get("Location"), "err=not_found") {
+		t.Fatalf("missing monitor incident loc=%q", rec.Header().Get("Location"))
+	}
+	if rec := postForm("/admin/ui/incidents", "monitor_id="+m.ID+"&title=First+Outage"); !strings.Contains(rec.Header().Get("Location"), "msg=incident_opened") {
+		t.Fatalf("first incident loc=%q", rec.Header().Get("Location"))
+	}
+	if rec := postForm("/admin/ui/incidents", "monitor_id="+m.ID+"&title=Duplicate+Outage"); !strings.Contains(rec.Header().Get("Location"), "err=incident_exists") {
+		t.Fatalf("duplicate incident loc=%q", rec.Header().Get("Location"))
+	}
+
+	openInc, _ := database.OpenIncidentForMonitor(db, m.ID)
+	if rec := postForm("/admin/ui/incidents/missing-id/close", ""); !strings.Contains(rec.Header().Get("Location"), "err=not_found") {
+		t.Fatalf("missing close loc=%q", rec.Header().Get("Location"))
+	}
+	if rec := postForm("/admin/ui/incidents/missing-id/updates", "message=note"); !strings.Contains(rec.Header().Get("Location"), "err=not_found") {
+		t.Fatalf("missing update loc=%q", rec.Header().Get("Location"))
+	}
+	if rec := postForm("/admin/ui/incidents/"+openInc.ID+"/updates", "message=   "); !strings.Contains(rec.Header().Get("Location"), "err=invalid_input") {
+		t.Fatalf("empty update loc=%q", rec.Header().Get("Location"))
+	}
+}
+
+func TestAdminDualVisibilityChecksHistoryAndEditUI(t *testing.T) {
+	r, _, db := testRouterDev(t)
+
+	// Create internal monitor via JSON API
+	rec := doJSON(t, r, http.MethodPost, "/admin/monitors", map[string]any{
+		"name":       "Internal Worker",
+		"kind":       "tcp",
+		"target":     "10.0.0.12:9000",
+		"interval_s": 30,
+		"public":     0,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /admin/monitors internal = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created database.Monitor
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if created.Public != 0 {
+		t.Fatalf("expected public=0, got %d", created.Public)
+	}
+
+	now := time.Now().Unix()
+	_ = database.RecordCheck(db, created.ID, now-5, false, 40, 0, "dial timeout")
+	_ = database.RecordCheck(db, created.ID, now, true, 8, 0, "")
+
+	// GET /admin/monitors/{id}/checks
+	checksRec := httptest.NewRecorder()
+	r.ServeHTTP(checksRec, httptest.NewRequest(http.MethodGet, "/admin/monitors/"+created.ID+"/checks?limit=1", nil))
+	if checksRec.Code != http.StatusOK {
+		t.Fatalf("GET checks = %d: %s", checksRec.Code, checksRec.Body.String())
+	}
+	var checksBody struct {
+		MonitorID string           `json:"monitor_id"`
+		Checks    []database.Check `json:"checks"`
+	}
+	if err := json.Unmarshal(checksRec.Body.Bytes(), &checksBody); err != nil {
+		t.Fatalf("unmarshal checks: %v", err)
+	}
+	if len(checksBody.Checks) != 1 || !checksBody.Checks[0].OK {
+		t.Fatalf("expected 1 latest OK check, got %+v", checksBody)
+	}
+
+	// Missing monitor checks returns 404
+	missRec := httptest.NewRecorder()
+	r.ServeHTTP(missRec, httptest.NewRequest(http.MethodGet, "/admin/monitors/missing-id/checks", nil))
+	if missRec.Code != http.StatusNotFound {
+		t.Fatalf("GET missing checks = %d, want 404", missRec.Code)
+	}
+
+	// Open and close an incident so closed incidents section renders on /admin
+	inc, _ := database.CreateIncidentStrict(db, created.ID, "Worker restarted", now-60)
+	_, _ = database.CloseIncident(db, inc.ID, now)
+
+	// Toggle visibility via UI & edit via UI
+	visReq := httptest.NewRequest(http.MethodPost, "/admin/ui/monitors/"+created.ID+"/visibility", nil)
+	visRec := httptest.NewRecorder()
+	r.ServeHTTP(visRec, visReq)
+	if visRec.Code != http.StatusSeeOther {
+		t.Fatalf("toggle visibility = %d, want 303", visRec.Code)
+	}
+	mAfterVis, _ := database.GetMonitor(db, created.ID)
+	if mAfterVis.Public != 1 {
+		t.Fatalf("expected public=1 after UI visibility toggle, got %d", mAfterVis.Public)
+	}
+
+	editReq := httptest.NewRequest(http.MethodPost, "/admin/ui/monitors/"+created.ID+"/edit",
+		strings.NewReader("name=Worker+Renamed&kind=http&target=https%3A%2F%2Fexample.com&interval_s=45&public=0"))
+	editReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	editRec := httptest.NewRecorder()
+	r.ServeHTTP(editRec, editReq)
+	if editRec.Code != http.StatusSeeOther || !strings.Contains(editRec.Header().Get("Location"), "msg=monitor_updated") {
+		t.Fatalf("edit monitor = %d loc=%q", editRec.Code, editRec.Header().Get("Location"))
+	}
+
+	// Filter internal monitors on /admin?visibility=internal
+	dashInt := httptest.NewRecorder()
+	r.ServeHTTP(dashInt, httptest.NewRequest(http.MethodGet, "/admin?visibility=internal", nil))
+	if dashInt.Code != http.StatusOK || !strings.Contains(dashInt.Body.String(), "Worker Renamed") || !strings.Contains(dashInt.Body.String(), "Incidencias recientes cerradas") {
+		t.Fatalf("expected edited internal monitor and closed incident history on /admin?visibility=internal")
+	}
+
+	// Filter public monitors should exclude Worker Renamed from the monitors table
+	dashPub := httptest.NewRecorder()
+	r.ServeHTTP(dashPub, httptest.NewRequest(http.MethodGet, "/admin?visibility=public", nil))
+	if strings.Contains(dashPub.Body.String(), `<th scope="row">Worker Renamed</th>`) || !strings.Contains(dashPub.Body.String(), "No hay monitores para esta vista.") {
+		t.Fatalf("did not expect internal monitor in ?visibility=public monitors table")
+	}
+}

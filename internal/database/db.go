@@ -6,6 +6,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -13,6 +15,17 @@ import (
 
 type DB struct {
 	*sql.DB
+	writeMu      sync.Mutex
+	checkVersion atomic.Int64
+}
+
+// CheckVersion returns a monotonically increasing counter bumped on check/monitor mutations.
+func (db *DB) CheckVersion() int64 {
+	return db.checkVersion.Load()
+}
+
+func (db *DB) bumpCheckVersion() {
+	db.checkVersion.Add(1)
 }
 
 func Open(dbPath string) (*DB, error) {
@@ -21,7 +34,7 @@ func Open(dbPath string) (*DB, error) {
 		return nil, fmt.Errorf("failed to create database directory %s: %w", dir, err)
 	}
 
-	dsn := fmt.Sprintf("%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=temp_store(MEMORY)", dbPath)
+	dsn := fmt.Sprintf("%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=temp_store(MEMORY)&_txlock=immediate", dbPath)
 	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open sqlite database: %w", err)

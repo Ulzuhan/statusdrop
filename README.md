@@ -11,9 +11,8 @@ cada 30s, página pública sin JS, `/api/status.json`, badges SVG, incidentes.
 
 ## Estado
 
-**v0.4.16 Milestone 2:** Eliminación de fuga de estado `inFlight` en cancelación de contexto en el prober, sanitización defensiva completa de caracteres de control en nombres, títulos y notas, validación de espacios en hosts, conformidad estricta OIDC en Content-Type (`application/x-www-form-urlencoded`) y expiración explícita de cookies conforme a RFC 6265.
-OIDC con grupos en vivo + back-channel logout en `/admin` (discovery, sesiones selladas AES-GCM, UserInfo por request).
-Ver [CONTRATOS.md](CONTRATOS.md) y [CHANGELOG](CHANGELOG.md).
+**v0.6.0:** Modo dual (status page pública para monitores `public=1` + monitorización/alertas internas en `/admin` para `public=0` con historial de checks y webhooks HMAC-SHA256), compatibilidad OIDC completa con KaiCorp Labs GoTrue (`ES256`/`RS256`, `client_secret_post`, `groups` en `access_token`, `?sso=1`, `STATUSDROP_SESSION_TTL_HOURS`), subcomando `statusdrop health` y pipeline CI/CD v2 multi-arch sin rebuilds (`ubuntu-24.04` + `ubuntu-24.04-arm`, Trivy gate, atestación Sigstore y `release-auto`).
+Ver [CONTRATOS.md](CONTRATOS.md) y [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
 

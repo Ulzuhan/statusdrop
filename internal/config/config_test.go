@@ -137,8 +137,8 @@ func TestConfigDefaultsAndParsing(t *testing.T) {
 
 func TestDiscoveryURLTrimming(t *testing.T) {
 	raw := "https://idp.example.com/.well-known/openid-configuration"
-	if got := recortarDiscovery(raw); got != "https://idp.example.com" {
-		t.Fatalf("recortarDiscovery = %q, want https://idp.example.com", got)
+	if got := trimDiscoverySuffix(raw); got != "https://idp.example.com" {
+		t.Fatalf("trimDiscoverySuffix = %q, want https://idp.example.com", got)
 	}
 }
 
@@ -184,12 +184,69 @@ func TestMalformedEnvParsing(t *testing.T) {
 	t.Setenv("STATUSDROP_DEV_MODE", "true")
 	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
 	t.Setenv("STATUSDROP_CHECK_INTERVAL_S", "not_a_number")
-	t.Setenv("STATUSDROP_FOOTER_LINKS", "true")
 	cfg := Load()
 	if cfg.CheckIntervalS != 30 {
 		t.Fatalf("expected fallback 30 for invalid check interval, got %d", cfg.CheckIntervalS)
 	}
-	if !cfg.FooterLinks {
-		t.Fatalf("expected FooterLinks to be true")
+	if cfg.AllowPrivateTargets {
+		t.Fatalf("expected AllowPrivateTargets default to be false")
+	}
+}
+
+func TestSecurityEnvParsing(t *testing.T) {
+	t.Setenv("STATUSDROP_DEV_MODE", "true")
+	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
+	t.Setenv("STATUSDROP_ALLOW_PRIVATE_TARGETS", "true")
+	t.Setenv("STATUSDROP_TRUSTED_PROXIES", "127.0.0.1, 10.0.0.0/8, ::1, not-an-ip, 2001:db8::/32")
+
+	cfg := Load()
+	if !cfg.AllowPrivateTargets {
+		t.Fatalf("expected AllowPrivateTargets to be true")
+	}
+	if len(cfg.TrustedProxies) != 4 {
+		t.Fatalf("expected 4 valid trusted proxies (ignoring invalid entry), got %d: %v", len(cfg.TrustedProxies), cfg.TrustedProxies)
+	}
+}
+
+func TestSessionTTLAndWebhookConfig(t *testing.T) {
+	t.Setenv("STATUSDROP_DEV_MODE", "true")
+	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
+	t.Setenv("STATUSDROP_SESSION_TTL_HOURS", "2")
+	t.Setenv("STATUSDROP_ACCOUNT_SESSION_URL", "https://account.example.com/api/session")
+	t.Setenv("STATUSDROP_WEBHOOK_URL", "https://hooks.example.com/status")
+	t.Setenv("STATUSDROP_WEBHOOK_SECRET", "top-secret-hmac")
+	t.Setenv("STATUSDROP_WEBHOOK_TIMEOUT_MS", "2500")
+
+	cfg := Load()
+	if cfg.SessionTTLHours != 2 {
+		t.Fatalf("SessionTTLHours = %d, want 2", cfg.SessionTTLHours)
+	}
+	if cfg.AccountSessionURL != "https://account.example.com/api/session" {
+		t.Fatalf("AccountSessionURL = %q", cfg.AccountSessionURL)
+	}
+	if cfg.WebhookURL != "https://hooks.example.com/status" {
+		t.Fatalf("WebhookURL = %q", cfg.WebhookURL)
+	}
+	if cfg.WebhookSecret != "top-secret-hmac" {
+		t.Fatalf("WebhookSecret = %q", cfg.WebhookSecret)
+	}
+	if cfg.WebhookTimeoutMS != 2500 {
+		t.Fatalf("WebhookTimeoutMS = %d, want 2500", cfg.WebhookTimeoutMS)
+	}
+
+	// Clamping bounds
+	t.Setenv("STATUSDROP_SESSION_TTL_HOURS", "0")
+	t.Setenv("STATUSDROP_WEBHOOK_TIMEOUT_MS", "100")
+	t.Setenv("STATUSDROP_WEBHOOK_URL", "javascript:alert(1)")
+	cfgLow := Load()
+	if cfgLow.SessionTTLHours != 1 || cfgLow.WebhookTimeoutMS != 5000 || cfgLow.WebhookURL != "" {
+		t.Fatalf("unexpected lower bounds clamping: %+v", cfgLow)
+	}
+
+	t.Setenv("STATUSDROP_SESSION_TTL_HOURS", "48")
+	t.Setenv("STATUSDROP_WEBHOOK_TIMEOUT_MS", "99999")
+	cfgHigh := Load()
+	if cfgHigh.SessionTTLHours != 24 || cfgHigh.WebhookTimeoutMS != 30000 {
+		t.Fatalf("unexpected upper bounds clamping: %+v", cfgHigh)
 	}
 }

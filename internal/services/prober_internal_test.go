@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"testing"
 	"time"
@@ -102,9 +103,15 @@ func TestProbeDirectDispatches(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	httpRes := Probe("http", srv.URL, 2*time.Second)
+	httpRes := ProbeWithOptions(context.Background(), "http", srv.URL, 2*time.Second, true)
 	if !httpRes.OK || httpRes.Code != 200 {
 		t.Fatalf("expected 200 OK from http probe, got %+v", httpRes)
+	}
+
+	// SSRF protection blocks loopback by default
+	ssrfRes := Probe("http", srv.URL, 2*time.Second)
+	if ssrfRes.OK {
+		t.Fatalf("expected Probe to block loopback SSRF by default, got %+v", ssrfRes)
 	}
 
 	// TCP Probe
@@ -124,19 +131,27 @@ func TestProbeDirectDispatches(t *testing.T) {
 		}
 	}()
 
-	tcpRes := Probe("tcp", ln.Addr().String(), 2*time.Second)
+	tcpRes := ProbeWithOptions(context.Background(), "tcp", ln.Addr().String(), 2*time.Second, true)
 	if !tcpRes.OK {
 		t.Fatalf("expected tcp probe OK, got %+v", tcpRes)
 	}
 
-	tcpDirect := ProbeTCP(ln.Addr().String(), 2*time.Second)
+	tcpDirect := ProbeTCPWithOptions(context.Background(), ln.Addr().String(), 2*time.Second, true)
 	if !tcpDirect.OK {
-		t.Fatalf("expected ProbeTCP OK, got %+v", tcpDirect)
+		t.Fatalf("expected ProbeTCPWithOptions OK, got %+v", tcpDirect)
 	}
 
-	httpDirect := ProbeHTTP(srv.URL, 2*time.Second)
+	httpDirect := ProbeHTTPWithOptions(context.Background(), srv.URL, 2*time.Second, true)
 	if !httpDirect.OK {
-		t.Fatalf("expected ProbeHTTP OK, got %+v", httpDirect)
+		t.Fatalf("expected ProbeHTTPWithOptions OK, got %+v", httpDirect)
+	}
+
+	// Default ProbeTCP/ProbeHTTP block loopback SSRF
+	if r := ProbeTCP(ln.Addr().String(), 2*time.Second); r.OK {
+		t.Fatalf("expected ProbeTCP to block loopback by default")
+	}
+	if r := ProbeHTTP(srv.URL, 2*time.Second); r.OK {
+		t.Fatalf("expected ProbeHTTP to block loopback by default")
 	}
 
 	CloseIdleTransport()
@@ -222,6 +237,7 @@ func TestProberProbeAllAndRunDue(t *testing.T) {
 	}
 
 	p := NewProber(db, 10*time.Second, 2*time.Second, 2, 2, 90)
+	p.SetAllowPrivateTargets(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -240,4 +256,62 @@ func TestProberProbeAllAndRunDue(t *testing.T) {
 
 	// maybePrune
 	p.maybePrune(time.Now())
+}
+
+func TestMonitorIntervalAndPrivateIPHelpers(t *testing.T) {
+	pShort := NewProber(nil, 5*time.Second, 2*time.Second, 2, 2, 90)
+	if got := pShort.monitorInterval(&database.Monitor{IntervalS: 0}); got != 10*time.Second {
+		t.Fatalf("monitorInterval fallback with short p.interval = %v, want 10s", got)
+	}
+	pLong := NewProber(nil, 45*time.Second, 2*time.Second, 2, 2, 90)
+	if got := pLong.monitorInterval(&database.Monitor{IntervalS: 0}); got != 45*time.Second {
+		t.Fatalf("monitorInterval fallback = %v, want 45s", got)
+	}
+	if got := pLong.monitorInterval(&database.Monitor{IntervalS: 5}); got != 10*time.Second {
+		t.Fatalf("monitorInterval min clamp = %v, want 10s", got)
+	}
+	if got := pLong.monitorInterval(&database.Monitor{IntervalS: 60}); got != 60*time.Second {
+		t.Fatalf("monitorInterval explicit = %v, want 60s", got)
+	}
+
+	privateCases := []netip.Addr{
+		{},
+		netip.MustParseAddr("10.0.0.1"),
+		netip.MustParseAddr("172.16.0.1"),
+		netip.MustParseAddr("192.168.1.1"),
+		netip.MustParseAddr("fc00::1"),
+		netip.MustParseAddr("169.254.169.254"),
+		netip.MustParseAddr("fe80::1"),
+		netip.MustParseAddr("100.64.0.1"),
+		netip.MustParseAddr("255.255.255.255"),
+		netip.MustParseAddr("0.0.0.0"),
+		netip.MustParseAddr("0.1.2.3"),
+		netip.MustParseAddr("224.0.0.1"),
+		netip.MustParseAddr("::ffff:127.0.0.1"),
+	}
+	for _, addr := range privateCases {
+		if !isPrivateOrReservedAddr(addr) {
+			t.Fatalf("expected %v to be flagged private/reserved", addr)
+		}
+	}
+
+	publicCases := []netip.Addr{
+		netip.MustParseAddr("8.8.8.8"),
+		netip.MustParseAddr("2606:4700:4700::1111"),
+	}
+	for _, addr := range publicCases {
+		if isPrivateOrReservedAddr(addr) {
+			t.Fatalf("expected %v to be allowed as public IP", addr)
+		}
+	}
+
+	if err := safeDialControl("tcp", "invalid-no-port", nil); err == nil {
+		t.Fatalf("expected error on address without port")
+	}
+	if err := safeDialControl("tcp", "not-an-ip:80", nil); err == nil {
+		t.Fatalf("expected error on non-IP host")
+	}
+	if err := safeDialControl("tcp", "8.8.8.8:443", nil); err != nil {
+		t.Fatalf("expected public IP 8.8.8.8:443 to pass safeDialControl, got %v", err)
+	}
 }

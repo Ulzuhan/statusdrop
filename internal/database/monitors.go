@@ -1,7 +1,6 @@
 package database
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -25,7 +23,18 @@ type Monitor struct {
 	Target    string `json:"target"`
 	IntervalS int    `json:"interval_s"`
 	Active    int    `json:"active"`
+	Public    int    `json:"public"`
 	CreatedAt int64  `json:"created_at"`
+}
+
+type Check struct {
+	ID        int64  `json:"id"`
+	MonitorID string `json:"monitor_id"`
+	TS        int64  `json:"ts"`
+	OK        bool   `json:"ok"`
+	LatencyMS int    `json:"latency_ms"`
+	Code      int    `json:"code"`
+	Err       string `json:"err"`
 }
 
 type Incident struct {
@@ -49,10 +58,9 @@ type DayPoint struct {
 	UptimePct *float64 `json:"uptime_pct"`
 }
 
-// ValidateMonitor checks kind/target shape. Monitor targets are
-// operator-configured (not end-user input), so this validates shape —
-// scheme, host, port range — not trust. An admin pointing a monitor at
-// their own intranet is legitimate use, not SSRF.
+// ValidateMonitor checks kind/target shape (scheme, host, port range, control chars).
+// SSRF protection against private, loopback, and link-local IP addresses is enforced
+// at dial time in the prober unless STATUSDROP_ALLOW_PRIVATE_TARGETS=true.
 func ValidateMonitor(kind, target string, intervalS int) error {
 	target = strings.TrimSpace(target)
 	if len(target) > 2048 {
@@ -97,6 +105,10 @@ func ValidateMonitor(kind, target string, intervalS int) error {
 }
 
 func CreateMonitor(db *DB, name, kind, target string, intervalS int) (*Monitor, error) {
+	return CreateMonitorWithVisibility(db, name, kind, target, intervalS, 1)
+}
+
+func CreateMonitorWithVisibility(db *DB, name, kind, target string, intervalS, public int) (*Monitor, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" {
 		return nil, fmt.Errorf("name is required")
@@ -109,6 +121,9 @@ func CreateMonitor(db *DB, name, kind, target string, intervalS int) (*Monitor, 
 			return nil, fmt.Errorf("name contains invalid control characters")
 		}
 	}
+	if public != 0 && public != 1 {
+		return nil, fmt.Errorf("public must be 0 or 1")
+	}
 	if err := ValidateMonitor(kind, target, intervalS); err != nil {
 		return nil, err
 	}
@@ -119,28 +134,23 @@ func CreateMonitor(db *DB, name, kind, target string, intervalS int) (*Monitor, 
 		Target:    strings.TrimSpace(target),
 		IntervalS: intervalS,
 		Active:    1,
+		Public:    public,
 		CreatedAt: time.Now().Unix(),
 	}
-	_, err := db.Exec(`INSERT INTO monitor(id, name, kind, target, interval_s, active, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.Name, m.Kind, m.Target, m.IntervalS, m.Active, m.CreatedAt)
+	_, err := db.Exec(`INSERT INTO monitor(id, name, kind, target, interval_s, active, public, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.Name, m.Kind, m.Target, m.IntervalS, m.Active, m.Public, m.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
 	return m, nil
 }
 
-func ListMonitors(db *DB) ([]*Monitor, error) {
-	rows, err := db.Query(`SELECT id, name, kind, target, interval_s, active, created_at
-		FROM monitor ORDER BY created_at ASC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+func scanMonitors(rows *sql.Rows) ([]*Monitor, error) {
 	var out []*Monitor
 	for rows.Next() {
 		var m Monitor
-		if err := rows.Scan(&m.ID, &m.Name, &m.Kind, &m.Target, &m.IntervalS, &m.Active, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Kind, &m.Target, &m.IntervalS, &m.Active, &m.Public, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, &m)
@@ -148,11 +158,31 @@ func ListMonitors(db *DB) ([]*Monitor, error) {
 	return out, rows.Err()
 }
 
+func ListMonitors(db *DB) ([]*Monitor, error) {
+	rows, err := db.Query(`SELECT id, name, kind, target, interval_s, active, public, created_at
+		FROM monitor ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanMonitors(rows)
+}
+
+func ListPublicMonitors(db *DB) ([]*Monitor, error) {
+	rows, err := db.Query(`SELECT id, name, kind, target, interval_s, active, public, created_at
+		FROM monitor WHERE public = 1 ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanMonitors(rows)
+}
+
 func GetMonitor(db *DB, id string) (*Monitor, error) {
 	var m Monitor
-	err := db.QueryRow(`SELECT id, name, kind, target, interval_s, active, created_at
+	err := db.QueryRow(`SELECT id, name, kind, target, interval_s, active, public, created_at
 		FROM monitor WHERE id = ?`, id).
-		Scan(&m.ID, &m.Name, &m.Kind, &m.Target, &m.IntervalS, &m.Active, &m.CreatedAt)
+		Scan(&m.ID, &m.Name, &m.Kind, &m.Target, &m.IntervalS, &m.Active, &m.Public, &m.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +190,10 @@ func GetMonitor(db *DB, id string) (*Monitor, error) {
 }
 
 func UpdateMonitor(db *DB, id, name, kind, target string, intervalS, active int) (*Monitor, error) {
+	return UpdateMonitorFull(db, id, name, kind, target, intervalS, active, -1)
+}
+
+func UpdateMonitorFull(db *DB, id, name, kind, target string, intervalS, active, public int) (*Monitor, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" {
 		return nil, fmt.Errorf("name is required")
@@ -182,12 +216,16 @@ func UpdateMonitor(db *DB, id, name, kind, target string, intervalS, active int)
 	if active != -1 && active != 0 && active != 1 {
 		return nil, fmt.Errorf("active must be 0 or 1")
 	}
+	if public != -1 && public != 0 && public != 1 {
+		return nil, fmt.Errorf("public must be 0 or 1")
+	}
 	res, err := db.Exec(`UPDATE monitor SET
 		name = ?, kind = ?, target = ?,
 		interval_s = CASE WHEN ? > 0 THEN ? ELSE interval_s END,
-		active = CASE WHEN ? >= 0 THEN ? ELSE active END
+		active = CASE WHEN ? >= 0 THEN ? ELSE active END,
+		public = CASE WHEN ? >= 0 THEN ? ELSE public END
 		WHERE id = ?`,
-		name, kind, strings.TrimSpace(target), intervalS, intervalS, active, active, id)
+		name, kind, strings.TrimSpace(target), intervalS, intervalS, active, active, public, public, id)
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +243,7 @@ func DeleteMonitor(db *DB, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
+	db.bumpCheckVersion()
 	return nil
 }
 
@@ -237,7 +276,57 @@ func RecordCheck(db *DB, monitorID string, ts int64, ok bool, latencyMS, code in
 	errStr = TruncateUTF8(errStr, 500)
 	_, err := db.Exec(`INSERT INTO check_(monitor_id, ts, ok, latency_ms, code, err)
 		VALUES(?, ?, ?, ?, ?, ?)`, monitorID, ts, okInt, latencyMS, code, errStr)
+	if err == nil {
+		db.bumpCheckVersion()
+	}
 	return err
+}
+
+func ListChecksForMonitor(db *DB, monitorID string, limit int) ([]*Check, error) {
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 200 {
+		limit = 200
+	}
+	rows, err := db.Query(`SELECT id, monitor_id, ts, ok, latency_ms, code, err
+		FROM check_ WHERE monitor_id = ? ORDER BY ts DESC, id DESC LIMIT ?`, monitorID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Check
+	for rows.Next() {
+		var c Check
+		var okInt int
+		if err := rows.Scan(&c.ID, &c.MonitorID, &c.TS, &okInt, &c.LatencyMS, &c.Code, &c.Err); err != nil {
+			return nil, err
+		}
+		c.OK = okInt == 1
+		out = append(out, &c)
+	}
+	return out, rows.Err()
+}
+
+func LatestChecksAll(db *DB) (map[string]*Check, error) {
+	rows, err := db.Query(`SELECT c.id, c.monitor_id, c.ts, c.ok, c.latency_ms, c.code, c.err
+		FROM check_ c
+		INNER JOIN (SELECT monitor_id, MAX(id) AS max_id FROM check_ GROUP BY monitor_id) latest
+		ON c.id = latest.max_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]*Check)
+	for rows.Next() {
+		var c Check
+		var okInt int
+		if err := rows.Scan(&c.ID, &c.MonitorID, &c.TS, &okInt, &c.LatencyMS, &c.Code, &c.Err); err != nil {
+			return nil, err
+		}
+		c.OK = okInt == 1
+		out[c.MonitorID] = &c
+	}
+	return out, rows.Err()
 }
 
 var ErrIncidentAlreadyOpen = errors.New("an incident is already open for this monitor")
@@ -351,6 +440,28 @@ func ListOpenIncidents(db *DB) ([]*Incident, error) {
 	return out, rows.Err()
 }
 
+func ListPublicOpenIncidents(db *DB) ([]*Incident, error) {
+	rows, err := db.Query(`SELECT i.id, i.monitor_id, i.opened_at, i.closed_at, i.title, i.updates
+		FROM incident i
+		INNER JOIN monitor m ON m.id = i.monitor_id
+		WHERE i.closed_at IS NULL AND m.public = 1
+		ORDER BY i.opened_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Incident
+	for rows.Next() {
+		var inc Incident
+		var closedAt sql.NullInt64
+		if err := rows.Scan(&inc.ID, &inc.MonitorID, &inc.OpenedAt, &closedAt, &inc.Title, &inc.Updates); err != nil {
+			return nil, err
+		}
+		out = append(out, &inc)
+	}
+	return out, rows.Err()
+}
+
 func ListAllIncidents(db *DB, limit int) ([]*Incident, error) {
 	if limit <= 0 {
 		limit = 100
@@ -407,8 +518,6 @@ func ListIncidentsForMonitor(db *DB, monitorID string, limit int) ([]*Incident, 
 	return out, rows.Err()
 }
 
-var incidentUpdateMu sync.Mutex
-
 func AddIncidentUpdate(db *DB, id, message string, now int64) (*Incident, error) {
 	message = strings.TrimSpace(message)
 	if message == "" {
@@ -421,77 +530,47 @@ func AddIncidentUpdate(db *DB, id, message string, now int64) (*Incident, error)
 	}
 	message = TruncateUTF8(message, 500)
 
-	incidentUpdateMu.Lock()
-	defer incidentUpdateMu.Unlock()
+	db.writeMu.Lock()
+	defer db.writeMu.Unlock()
 
-	var lastErr error
-	for attempt := 0; attempt < 10; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(10*attempt) * time.Millisecond)
-		}
-		inc, err := func() (*Incident, error) {
-			ctx := context.Background()
-			conn, err := db.Conn(ctx)
-			if err != nil {
-				return nil, err
-			}
-			defer conn.Close()
-
-			inTx := false
-			if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-				return nil, err
-			}
-			inTx = true
-			committed := false
-			defer func() {
-				if inTx && !committed {
-					_, _ = conn.ExecContext(ctx, "ROLLBACK")
-				}
-			}()
-
-			var inc Incident
-			var closedAt sql.NullInt64
-			err = conn.QueryRowContext(ctx, `SELECT id, monitor_id, opened_at, closed_at, title, updates
-				FROM incident WHERE id = ?`, id).
-				Scan(&inc.ID, &inc.MonitorID, &inc.OpenedAt, &closedAt, &inc.Title, &inc.Updates)
-			if err != nil {
-				return nil, err
-			}
-			if closedAt.Valid {
-				v := closedAt.Int64
-				inc.ClosedAt = &v
-			}
-
-			var list []IncidentUpdate
-			_ = json.Unmarshal([]byte(inc.Updates), &list)
-			list = append(list, IncidentUpdate{TS: now, Message: message})
-			raw, err := json.Marshal(list)
-			if err != nil {
-				return nil, err
-			}
-			res, err := conn.ExecContext(ctx, `UPDATE incident SET updates = ? WHERE id = ?`, string(raw), id)
-			if err != nil {
-				return nil, err
-			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				return nil, sql.ErrNoRows
-			}
-			if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-				return nil, err
-			}
-			committed = true
-			inc.Updates = string(raw)
-			return &inc, nil
-		}()
-		if err == nil {
-			return inc, nil
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, sql.ErrNoRows
-		}
-		lastErr = err
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
 	}
-	return nil, lastErr
+	defer tx.Rollback()
+
+	var inc Incident
+	var closedAt sql.NullInt64
+	err = tx.QueryRow(`SELECT id, monitor_id, opened_at, closed_at, title, updates
+		FROM incident WHERE id = ?`, id).
+		Scan(&inc.ID, &inc.MonitorID, &inc.OpenedAt, &closedAt, &inc.Title, &inc.Updates)
+	if err != nil {
+		return nil, err
+	}
+	if closedAt.Valid {
+		v := closedAt.Int64
+		inc.ClosedAt = &v
+	}
+
+	var list []IncidentUpdate
+	_ = json.Unmarshal([]byte(inc.Updates), &list)
+	list = append(list, IncidentUpdate{TS: now, Message: message})
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return nil, err
+	}
+	res, err := tx.Exec(`UPDATE incident SET updates = ? WHERE id = ?`, string(raw), id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, sql.ErrNoRows
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	inc.Updates = string(raw)
+	return &inc, nil
 }
 
 type UptimeStats struct {
@@ -692,14 +771,23 @@ func Prune(db *DB, now int64, retentionDays int) error {
 	today := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 	cutoff := today.AddDate(0, 0, -retentionDays).Unix()
 
+	db.writeMu.Lock()
+	defer db.writeMu.Unlock()
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
 	type agg struct {
 		monitorID, day string
 		up, down       int
 	}
 	var aggs []agg
 
-	err := func() error {
-		rows, err := db.Query(`SELECT monitor_id, date(ts, 'unixepoch') AS d,
+	err = func() error {
+		rows, err := tx.Query(`SELECT monitor_id, date(ts, 'unixepoch') AS d,
 			SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END),
 			SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END)
 			FROM check_ WHERE ts < ? GROUP BY monitor_id, d`, cutoff)
@@ -719,11 +807,6 @@ func Prune(db *DB, now int64, retentionDays int) error {
 	if err != nil {
 		return err
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 
 	for _, a := range aggs {
 		_, err := tx.Exec(`INSERT INTO day_rollup(monitor_id, day, up, down, p95_ms)
@@ -745,5 +828,9 @@ func Prune(db *DB, now int64, retentionDays int) error {
 	if _, err := tx.Exec(`DELETE FROM oidc_logout_jtis WHERE expires_at <= ?`, now); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.bumpCheckVersion()
+	return nil
 }

@@ -3,6 +3,8 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -10,16 +12,27 @@ import (
 	"github.com/Ulzuhan/statusdrop/internal/auth"
 	"github.com/Ulzuhan/statusdrop/internal/config"
 	"github.com/Ulzuhan/statusdrop/internal/database"
+	"github.com/Ulzuhan/statusdrop/internal/services"
 )
 
 type Handler struct {
-	cfg  *config.Config
-	db   *database.DB
-	auth *auth.AuthService
+	cfg      *config.Config
+	db       *database.DB
+	auth     *auth.AuthService
+	notifier *services.WebhookNotifier
+
+	uptimeMu       sync.Mutex
+	uptimeCache    map[string]database.UptimeStats
+	uptimeCacheVer int64
+	uptimeCacheAt  time.Time
 }
 
 func NewRouter(cfg *config.Config, db *database.DB, authService *auth.AuthService) http.Handler {
-	h := &Handler{cfg: cfg, db: db, auth: authService}
+	return NewRouterWithNotifier(cfg, db, authService, nil)
+}
+
+func NewRouterWithNotifier(cfg *config.Config, db *database.DB, authService *auth.AuthService, notifier *services.WebhookNotifier) http.Handler {
+	h := &Handler{cfg: cfg, db: db, auth: authService, notifier: notifier}
 	ah := NewAuthHandler(cfg, authService)
 	r := chi.NewRouter()
 	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
@@ -28,8 +41,9 @@ func NewRouter(cfg *config.Config, db *database.DB, authService *auth.AuthServic
 	r.Use(middleware.Recoverer)
 	r.Use(h.securityHeaders)
 
-	authLimiter := NewIPRateLimiter(1.0, 60.0)
+	authLimiter := NewIPRateLimiterWithConfig(1.0, 60.0, 10000, cfg.TrustedProxies)
 	authRateLimit := RateLimitMiddleware(authLimiter)
+	csrf := http.NewCrossOriginProtection()
 
 	r.Get("/healthz", h.healthz)
 	r.Head("/healthz", h.healthz)
@@ -49,13 +63,25 @@ func NewRouter(cfg *config.Config, db *database.DB, authService *auth.AuthServic
 
 	r.With(authRateLimit).Get("/auth/login", ah.Login)
 	r.With(authRateLimit).Get("/auth/callback", ah.Callback)
-	r.Post("/auth/logout", ah.Logout)
+	r.With(csrf.Handler).Post("/auth/logout", ah.Logout)
 	r.Get("/auth/me", ah.Me)
 
+	r.With(csrf.Handler, h.requireAdmin).Get("/admin", h.adminDashboard)
 	r.Route("/admin", func(r chi.Router) {
+		r.Use(csrf.Handler)
 		r.Use(h.requireAdmin)
+		r.Get("/", h.adminDashboard)
+		r.Post("/ui/monitors", h.adminUICreateMonitor)
+		r.Post("/ui/monitors/{id}/toggle", h.adminUIToggleMonitor)
+		r.Post("/ui/monitors/{id}/visibility", h.adminUIToggleMonitorVisibility)
+		r.Post("/ui/monitors/{id}/edit", h.adminUIEditMonitor)
+		r.Post("/ui/monitors/{id}/delete", h.adminUIDeleteMonitor)
+		r.Post("/ui/incidents", h.adminUIOpenIncident)
+		r.Post("/ui/incidents/{id}/close", h.adminUICloseIncident)
+		r.Post("/ui/incidents/{id}/updates", h.adminUIAddIncidentUpdate)
 		r.Get("/monitors", h.adminListMonitors)
 		r.Get("/monitors/{id}", h.adminGetMonitor)
+		r.Get("/monitors/{id}/checks", h.adminListMonitorChecks)
 		r.Post("/monitors", h.adminCreateMonitor)
 		r.Put("/monitors/{id}", h.adminUpdateMonitor)
 		r.Delete("/monitors/{id}", h.adminDeleteMonitor)

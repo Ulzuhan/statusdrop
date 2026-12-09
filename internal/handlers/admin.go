@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Ulzuhan/statusdrop/internal/database"
+	"github.com/Ulzuhan/statusdrop/internal/services"
 )
 
 type sessionKey struct{}
@@ -49,6 +50,7 @@ type monitorInput struct {
 	Target    string `json:"target"`
 	IntervalS int    `json:"interval_s"`
 	Active    *int   `json:"active"`
+	Public    *int   `json:"public"`
 }
 
 func (h *Handler) adminListMonitors(w http.ResponseWriter, _ *http.Request) {
@@ -106,7 +108,11 @@ func (h *Handler) adminCreateMonitor(w http.ResponseWriter, r *http.Request) {
 	if in.IntervalS == 0 {
 		in.IntervalS = h.cfg.CheckIntervalS
 	}
-	m, err := database.CreateMonitor(h.db, in.Name, in.Kind, in.Target, in.IntervalS)
+	pubVal := 1
+	if in.Public != nil {
+		pubVal = *in.Public
+	}
+	m, err := database.CreateMonitorWithVisibility(h.db, in.Name, in.Kind, in.Target, in.IntervalS, pubVal)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
@@ -129,7 +135,11 @@ func (h *Handler) adminUpdateMonitor(w http.ResponseWriter, r *http.Request) {
 	if in.Active != nil {
 		activeVal = *in.Active
 	}
-	m, err := database.UpdateMonitor(h.db, id, in.Name, in.Kind, in.Target, in.IntervalS, activeVal)
+	pubVal := -1
+	if in.Public != nil {
+		pubVal = *in.Public
+	}
+	m, err := database.UpdateMonitorFull(h.db, id, in.Name, in.Kind, in.Target, in.IntervalS, activeVal, pubVal)
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "not_found", "no such monitor")
 		return
@@ -139,6 +149,33 @@ func (h *Handler) adminUpdateMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
+}
+
+func (h *Handler) adminListMonitorChecks(w http.ResponseWriter, r *http.Request) {
+	m, err := database.GetMonitor(h.db, chi.URLParam(r, "id"))
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "not_found", "no such monitor")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not read monitor")
+		return
+	}
+	limit := 50
+	if q := r.URL.Query().Get("limit"); q != "" {
+		if l, err := strconv.Atoi(q); err == nil && l > 0 {
+			limit = l
+		}
+	}
+	checks, err := database.ListChecksForMonitor(h.db, m.ID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not list checks")
+		return
+	}
+	if checks == nil {
+		checks = []*database.Check{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"monitor_id": m.ID, "checks": checks})
 }
 
 func (h *Handler) adminDeleteMonitor(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +192,28 @@ func (h *Handler) adminDeleteMonitor(w http.ResponseWriter, r *http.Request) {
 type incidentInput struct {
 	MonitorID string `json:"monitor_id"`
 	Title     string `json:"title"`
+}
+
+func (h *Handler) notifyIncident(event string, inc *database.Incident, message string) {
+	if h.notifier == nil || inc == nil {
+		return
+	}
+	monName := inc.MonitorID
+	isPublic := true
+	if m, err := database.GetMonitor(h.db, inc.MonitorID); err == nil && m != nil {
+		monName = m.Name
+		isPublic = m.Public == 1
+	}
+	h.notifier.Notify(services.WebhookEvent{
+		Event:       event,
+		Timestamp:   time.Now().Unix(),
+		MonitorID:   inc.MonitorID,
+		MonitorName: monName,
+		Public:      isPublic,
+		IncidentID:  inc.ID,
+		Title:       inc.Title,
+		Message:     message,
+	})
 }
 
 func (h *Handler) adminOpenIncident(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +254,7 @@ func (h *Handler) adminOpenIncident(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not open incident")
 		return
 	}
+	h.notifyIncident("incident.opened", inc, "")
 	writeJSON(w, http.StatusCreated, inc)
 }
 
@@ -208,6 +268,7 @@ func (h *Handler) adminCloseIncident(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not close incident")
 		return
 	}
+	h.notifyIncident("incident.closed", inc, "")
 	writeJSON(w, http.StatusOK, inc)
 }
 
@@ -300,5 +361,6 @@ func (h *Handler) adminAddIncidentUpdate(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "internal", "could not add incident update")
 		return
 	}
+	h.notifyIncident("incident.updated", inc, in.Message)
 	writeJSON(w, http.StatusOK, inc)
 }

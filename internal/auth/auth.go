@@ -47,7 +47,7 @@ func NewAuthService(cfg *config.Config, db *database.DB) *AuthService {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	provider, err := descubrirProveedor(ctx, cfg.OIDCIssuerURL, cfg.OIDCInternalBase)
+	provider, err := discoverProvider(ctx, cfg.OIDCIssuerURL, cfg.OIDCInternalBase)
 	if err != nil {
 		log.Printf("[AUTH] OIDC discovery at %s failed: %v (will retry on login)", cfg.OIDCIssuerURL, err)
 		return as
@@ -57,19 +57,28 @@ func NewAuthService(cfg *config.Config, db *database.DB) *AuthService {
 	return as
 }
 
+func (a *AuthService) sessionTTL() time.Duration {
+	if a.cfg != nil && a.cfg.SessionTTLHours > 0 {
+		return time.Duration(a.cfg.SessionTTLHours) * time.Hour
+	}
+	return SessionTTL
+}
+
 func (a *AuthService) useProvider(provider *oidc.Provider) {
 	endpoint := provider.Endpoint()
-	if mapped, err := endpointPublico(endpoint, a.cfg.OIDCIssuerURL); err == nil {
+	if mapped, err := publicAuthEndpoint(endpoint, a.cfg.OIDCIssuerURL); err == nil {
 		endpoint = mapped
 	} else {
 		log.Printf("[AUTH] Could not map the authorization endpoint to the public origin: %v", err)
 	}
+	endpoint.AuthStyle = oauth2.AuthStyleInParams
 	a.provider = provider
 	a.verifier = provider.Verifier(&oidc.Config{
 		ClientID: a.cfg.OIDCClientID,
-		// Issuer checked by hand in HandleCallback against emisorValido:
+		// Issuer checked by hand in HandleCallback against isValidIssuer:
 		// with an internal base there are two legitimate issuers.
-		SkipIssuerCheck: a.cfg.OIDCInternalBase != "",
+		SkipIssuerCheck:      a.cfg.OIDCInternalBase != "",
+		SupportedSigningAlgs: []string{oidc.ES256, oidc.RS256},
 	})
 	a.oauth2Config = &oauth2.Config{
 		ClientID:     a.cfg.OIDCClientID,
@@ -143,16 +152,12 @@ func (a *AuthService) HandleCallback(r *http.Request) (*Session, error) {
 	if err != nil {
 		return nil, errors.New("missing OIDC state cookie")
 	}
-	var rawPayload string
-	if unsealed, err := a.unseal(stateCookie.Value); err == nil {
-		rawPayload = string(unsealed)
-	} else if a.cfg != nil && a.cfg.DevMode {
-		rawPayload = stateCookie.Value
-	} else {
+	unsealed, err := a.unseal(stateCookie.Value)
+	if err != nil {
 		return nil, errors.New("invalid or unsealed OIDC state cookie")
 	}
-	parts := strings.Split(rawPayload, ":")
-	if len(parts) < 2 {
+	parts := strings.Split(string(unsealed), ":")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return nil, errors.New("invalid state cookie format")
 	}
 	if q := r.URL.Query().Get("state"); q == "" || subtle.ConstantTimeCompare([]byte(q), []byte(parts[0])) != 1 {
@@ -172,9 +177,8 @@ func (a *AuthService) HandleCallback(r *http.Request) (*Session, error) {
 		return nil, errors.New("missing authorization code in callback")
 	}
 
-	var exchangeOpts []oauth2.AuthCodeOption
-	if len(parts) >= 3 && parts[2] != "" {
-		exchangeOpts = append(exchangeOpts, oauth2.SetAuthURLParam("code_verifier", parts[2]))
+	exchangeOpts := []oauth2.AuthCodeOption{
+		oauth2.SetAuthURLParam("code_verifier", parts[2]),
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -191,7 +195,7 @@ func (a *AuthService) HandleCallback(r *http.Request) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to verify ID token: %w", err)
 	}
-	if !emisorValido(idToken.Issuer, a.cfg.OIDCIssuerURL, a.cfg.OIDCInternalBase) {
+	if !isValidIssuer(idToken.Issuer, a.cfg.OIDCIssuerURL, a.cfg.OIDCInternalBase) {
 		return nil, fmt.Errorf("ID token issued by an unexpected provider: %q", idToken.Issuer)
 	}
 	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(parts[1])) != 1 {
@@ -248,12 +252,13 @@ func (a *AuthService) SetSessionCookie(w http.ResponseWriter, session *Session) 
 	if err != nil {
 		return err
 	}
+	ttl := a.sessionTTL()
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    sealed,
 		Path:     "/",
-		MaxAge:   int(SessionTTL / time.Second),
-		Expires:  time.Now().Add(SessionTTL),
+		MaxAge:   int(ttl / time.Second),
+		Expires:  time.Now().Add(ttl),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   !a.cfg.DevMode,
@@ -300,7 +305,7 @@ func (a *AuthService) GetSession(r *http.Request) (*Session, error) {
 		return nil, err
 	}
 	now := time.Now().Unix()
-	if session.CreatedAt <= 0 || session.CreatedAt > now+60 || now-session.CreatedAt >= int64(SessionTTL/time.Second) {
+	if session.CreatedAt <= 0 || session.CreatedAt > now+60 || now-session.CreatedAt >= int64(a.sessionTTL()/time.Second) {
 		return nil, errors.New("expired or invalid session timestamp")
 	}
 	if a.cfg.IsOIDCConfigured() {
@@ -319,7 +324,7 @@ func (a *AuthService) reinitProvider() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	provider, err := descubrirProveedor(ctx, a.cfg.OIDCIssuerURL, a.cfg.OIDCInternalBase)
+	provider, err := discoverProvider(ctx, a.cfg.OIDCIssuerURL, a.cfg.OIDCInternalBase)
 	if err != nil {
 		return err
 	}

@@ -34,7 +34,7 @@ func TestStatementCoverageThreshold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("abs path: %v", err)
 	}
-	covFile := filepath.Join(projectDir, "coverage.out")
+	covFile := filepath.Join(t.TempDir(), "coverage.out")
 
 	// Run coverage across all packages with coverpkg=./...
 	cmd := exec.Command("go", "test", "-count=1", "-coverprofile="+covFile, "-coverpkg=./...", "./...")
@@ -91,8 +91,7 @@ func TestStandaloneProductionBinaryBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("abs path: %v", err)
 	}
-	binPath := filepath.Join(projectDir, "statusdrop")
-	_ = os.Remove(binPath)
+	binPath := filepath.Join(t.TempDir(), "statusdrop")
 
 	cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", binPath, "./cmd/statusdrop")
 	cmd.Dir = projectDir
