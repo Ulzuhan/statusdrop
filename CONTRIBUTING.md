@@ -1,11 +1,13 @@
 # Contributing
 
-Go 1.27+. No CGO — SQLite driver is pure Go.
+Go 1.27+. No CGO: the SQLite driver is pure Go.
 
 ```bash
-cp .env.example .env
-make run
+STATUSDROP_DEV_MODE=true STATUSDROP_HOST=127.0.0.1 make run
 ```
 
-Before PR: `make test`, `gofmt -l .` empty, `go vet ./...`. Commits follow
-Conventional Commits. Tests live in `tests/` as black-box.
+Before a pull request: `make test`, `gofmt -l .` empty and `go vet ./...`.
+The release scripts have their own tests:
+`python3 -m unittest discover -s scripts/tests`.
+
+Commits follow Conventional Commits. Black-box tests live in `tests/`.

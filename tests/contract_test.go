@@ -85,7 +85,7 @@ func TestAPIResponsesAreNoStore(t *testing.T) {
 		t.Fatalf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
 	}
 	// /api/status.json is public and explicitly cacheable for 15s
-	// (CONTRATOS.md); the handler header must say so.
+	// (CONTRACTS.md); the handler header must say so.
 	req = httptest.NewRequest(http.MethodGet, "/api/status.json", nil)
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
