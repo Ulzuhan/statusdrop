@@ -68,7 +68,7 @@ func main() {
 		cfg.WebhookURL,
 		cfg.WebhookSecret,
 		time.Duration(cfg.WebhookTimeoutMS)*time.Millisecond,
-		cfg.AllowPrivateTargets,
+		cfg.WebhookAllowPrivate,
 	)
 
 	router := handlers.NewRouterWithNotifier(cfg, db, auth.NewAuthService(cfg, db), notifier)

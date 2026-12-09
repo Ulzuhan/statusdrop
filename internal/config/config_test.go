@@ -292,3 +292,20 @@ func TestIsAdminIsClosedWithoutARule(t *testing.T) {
 		t.Fatal("the admin group compares trimmed and case-insensitively")
 	}
 }
+
+func TestProbesAndWebhookOpenPrivateRangesSeparately(t *testing.T) {
+	t.Setenv("STATUSDROP_DEV_MODE", "true")
+	t.Setenv("STATUSDROP_HOST", "127.0.0.1")
+	if cfg := Load(); cfg.AllowPrivateTargets || cfg.WebhookAllowPrivate {
+		t.Fatalf("both must default to false: probes %t, webhook %t", cfg.AllowPrivateTargets, cfg.WebhookAllowPrivate)
+	}
+	t.Setenv("STATUSDROP_ALLOW_PRIVATE_TARGETS", "true")
+	if cfg := Load(); !cfg.AllowPrivateTargets || cfg.WebhookAllowPrivate {
+		t.Fatalf("probes on must leave the webhook closed: probes %t, webhook %t", cfg.AllowPrivateTargets, cfg.WebhookAllowPrivate)
+	}
+	t.Setenv("STATUSDROP_ALLOW_PRIVATE_TARGETS", "false")
+	t.Setenv("STATUSDROP_WEBHOOK_ALLOW_PRIVATE", "true")
+	if cfg := Load(); cfg.AllowPrivateTargets || !cfg.WebhookAllowPrivate {
+		t.Fatalf("webhook on must leave probes closed: probes %t, webhook %t", cfg.AllowPrivateTargets, cfg.WebhookAllowPrivate)
+	}
+}

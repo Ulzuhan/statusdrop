@@ -18,11 +18,21 @@ import (
 	"github.com/Ulzuhan/statusdrop/internal/database"
 )
 
-var (
-	ErrPrivateTargetBlocked = errors.New("probe target resolves to a private or reserved IP address")
-	cgnatPrefix             = netip.MustParsePrefix("100.64.0.0/10")
-	thisNetPrefix           = netip.MustParsePrefix("0.0.0.0/8")
-)
+var ErrPrivateTargetBlocked = errors.New("probe target resolves to a private or reserved IP address")
+
+// reservedPrefixes are ranges the netip predicates do not cover. Two of them
+// carry an IPv4 address inside IPv6 (NAT64 and 6to4), so a gateway on the path
+// could turn them into a private IPv4 destination.
+var reservedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),      // "this network"
+	netip.MustParsePrefix("100.64.0.0/10"),  // CGNAT
+	netip.MustParsePrefix("192.0.0.0/24"),   // IETF protocol assignments
+	netip.MustParsePrefix("198.18.0.0/15"),  // benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),    // reserved, with broadcast
+	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64, well-known prefix
+	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64, local use
+	netip.MustParsePrefix("2002::/16"),      // 6to4
+}
 
 type ProbeResult struct {
 	OK        bool
@@ -40,11 +50,8 @@ func isPrivateOrReservedAddr(addr netip.Addr) bool {
 		addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
 		return true
 	}
-	if addr.Is4() {
-		if cgnatPrefix.Contains(addr) || thisNetPrefix.Contains(addr) {
-			return true
-		}
-		if addr == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+	for _, prefix := range reservedPrefixes {
+		if prefix.Contains(addr) {
 			return true
 		}
 	}
@@ -96,8 +103,10 @@ func newNoRedirectClient(allowPrivate bool) *http.Client {
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
+		// No proxy, even if the environment names one: the dial guard checks
+		// the address it connects to, and through a proxy that is the proxy.
 		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
+			Proxy:                 nil,
 			DialContext:           dialer.DialContext,
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          100,

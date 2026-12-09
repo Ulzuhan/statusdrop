@@ -30,6 +30,7 @@ type Config struct {
 	RequiredGroup       string
 	DevMode             bool
 	AllowPrivateTargets bool
+	WebhookAllowPrivate bool
 	TrustedProxies      []netip.Prefix
 	SessionTTLHours     int
 	AccountSessionURL   string
@@ -65,6 +66,7 @@ func Load() *Config {
 		RequiredGroup:       strings.TrimSpace(getEnv("STATUSDROP_REQUIRED_GROUP", "")),
 		DevMode:             getEnvAsBool("STATUSDROP_DEV_MODE", false),
 		AllowPrivateTargets: getEnvAsBool("STATUSDROP_ALLOW_PRIVATE_TARGETS", false),
+		WebhookAllowPrivate: getEnvAsBool("STATUSDROP_WEBHOOK_ALLOW_PRIVATE", false),
 		TrustedProxies:      parseTrustedProxies(getEnv("STATUSDROP_TRUSTED_PROXIES", "")),
 		SessionTTLHours:     getEnvAsInt("STATUSDROP_SESSION_TTL_HOURS", 12),
 		AccountSessionURL:   getEnv("STATUSDROP_ACCOUNT_SESSION_URL", ""),
