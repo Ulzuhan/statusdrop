@@ -28,7 +28,7 @@ class BaselineTests(unittest.TestCase):
     def test_reviewed_record_requires_exact_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rollback.json"
-            for key, value in (("version", "latest"), ("version", "0.5.0"), ("digest", "sha256:bad"),
+            for key, value in (("version", "latest"), ("version", "v0.6.0"), ("digest", "sha256:bad"),
                                ("source", "main"), ("run", True), ("attempt", 0), ("store_contract", "new-store")):
                 path.write_text(json.dumps(dict(self.data, **{key: value})))
                 with self.subTest(key=key), self.assertRaises(baseline.Refused):
@@ -57,14 +57,33 @@ class ResolveTests(unittest.TestCase):
         return {"id": run_id, "run_attempt": attempt, "head_sha": sha, "path": ".github/workflows/docker.yml",
                 "head_branch": tag}
 
-    def test_bootstrap_when_no_v0_6_release_exists(self):
-        with patch.object(baseline, "current_version", return_value="0.6.0"), \
+    def resolve(self, version, tags, *runs):
+        with patch.object(baseline, "current_version", return_value=version), \
                 patch.object(baseline, "head", return_value="e" * 40), \
-                patch.object(baseline, "command", return_value=self.tags(("v0.4.16", "a" * 40))):
-            data = baseline.resolve()
-            self.assertTrue(data["bootstrap"])
-            self.assertEqual(data["digest"], "bootstrap")
-            baseline.verify(data)
+                patch.object(baseline, "registry_digest", return_value="sha256:" + "d" * 64), \
+                patch.object(baseline, "command", side_effect=[tags, *runs]):
+            return baseline.resolve()
+
+    def test_bootstrap_only_while_no_release_tag_exists(self):
+        for tags in (self.tags(), self.tags(("v0.6.0", "e" * 40)), self.tags(("latest", "a" * 40))):
+            with self.subTest(tags=tags):
+                data = self.resolve("0.6.0", tags)
+                self.assertTrue(data["bootstrap"])
+                self.assertEqual(data["digest"], "bootstrap")
+                baseline.verify(data)
+
+    def test_an_older_tag_without_publication_is_refused_not_skipped(self):
+        with self.assertRaises(baseline.Refused):
+            self.resolve("0.6.0", self.tags(("v0.4.16", "a" * 40)), {"workflow_runs": []})
+
+    def test_a_new_minor_is_tested_against_the_previous_series(self):
+        tags = self.tags(("v0.6.3", "c" * 40), ("v0.6.2", "b" * 40))
+        data = self.resolve("0.7.0", tags, {"workflow_runs": [self.published("v0.6.3", "c" * 40)]})
+        self.assertEqual((data["version"], data["source"]), ("0.6.3", "c" * 40))
+
+    def test_a_version_older_than_every_release_is_refused(self):
+        with self.assertRaises(baseline.Refused):
+            self.resolve("0.5.0", self.tags(("v0.6.0", "b" * 40)))
 
     def test_resolves_previous_v0_6_tag(self):
         tags = self.tags(("v0.6.2", "e" * 40), ("v0.6.1", "c" * 40), ("v0.6.0", "b" * 40))

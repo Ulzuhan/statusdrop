@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Rollback pair: the previous published release, verified against its exact successful signed run.
 
-Resolves the highest v0.6.x tag <= VERSION that is not this commit and verifies its run, tag,
-source, and signed GHCR digest before anything is built. Supports a controlled bootstrap mode when
-no v0.6.x OCI image has been published yet.
+Resolves the highest vX.Y.Z tag <= VERSION that is not this commit and verifies its run, tag,
+source, and signed GHCR digest before anything is built. Bootstrap is only possible while the
+repository has no release tag at all: once one exists, every candidate is tested against it.
 """
 import argparse
 import json
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "release/rollback.json"
 POLICY = ROOT / "release/deploy.json"
 VERSION_FILE = ROOT / "VERSION"
-SERIES = r"0\.6"
+RELEASE = re.compile(r"v\d+\.\d+\.\d+")
 CONTRACT = "statusdrop-sqlite-v1"
 WORKFLOW = ".github/workflows/docker.yml"
 
@@ -33,13 +33,13 @@ def baseline(path=CONFIG):
         return resolve()
     data = json.loads(path.read_text())
     if (set(data) != {"version", "digest", "source", "run", "attempt", "store_contract"}
-            or not re.fullmatch(r"0\.6\.\d+", data.get("version", ""))
+            or not re.fullmatch(r"\d+\.\d+\.\d+", data.get("version", ""))
             or not re.fullmatch(r"sha256:[a-f0-9]{64}", data.get("digest", ""))
             or not re.fullmatch(r"[a-f0-9]{40}", data.get("source", ""))
             or type(data.get("run")) is not int or data["run"] < 1
             or type(data.get("attempt")) is not int or data["attempt"] < 1
             or data.get("store_contract") != CONTRACT):
-        raise Refused("exact reviewed 0.6.x rollback release required")
+        raise Refused("exact reviewed rollback release required")
     return data
 
 
@@ -59,8 +59,8 @@ def version(text):
 
 def current_version():
     value = VERSION_FILE.read_text().strip()
-    if not re.fullmatch(SERIES + r"\.\d+", value):
-        raise Refused("VERSION must hold a 0.6.x version")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", value):
+        raise Refused("VERSION must hold an X.Y.Z version")
     return value
 
 
@@ -87,16 +87,22 @@ def registry_digest(tag):
 
 
 def resolve():
-    """Highest v0.6.x tag <= VERSION that is not this commit, with its successful publication run."""
+    """Highest vX.Y.Z tag <= VERSION that is not this commit, with its successful publication run.
+
+    Bootstrap only while no other release tag exists. A release tag without a successful
+    publication, or a VERSION older than every release, is refused rather than skipped.
+    """
     wanted, here = version(current_version()), head()
     tags = command("gh", "api", f"repos/{REPO}/tags?per_page=100")
     if not isinstance(tags, list) or len(tags) >= 100:
         raise Refused("unexpected tag listing")
-    eligible = [(version(t["name"]), t["name"], t["commit"]["sha"]) for t in tags
-                if re.fullmatch(r"v" + SERIES + r"\.\d+", t.get("name", ""))
-                and version(t["name"]) <= wanted and t.get("commit", {}).get("sha") != here]
-    if not eligible:
+    others = [(version(t["name"]), t["name"], t["commit"]["sha"]) for t in tags
+              if RELEASE.fullmatch(t.get("name", "")) and t.get("commit", {}).get("sha") != here]
+    if not others:
         return {"bootstrap": True, "version": "none", "digest": "bootstrap", "store_contract": CONTRACT}
+    eligible = [entry for entry in others if entry[0] <= wanted]
+    if not eligible:
+        raise Refused("VERSION is older than every release tag")
     _, tag, source = max(eligible)
     runs = command("gh", "api", f"repos/{REPO}/actions/workflows/docker.yml/runs"
                    f"?event=push&branch={tag}&status=success&per_page=20").get("workflow_runs", [])
