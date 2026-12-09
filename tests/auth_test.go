@@ -348,22 +348,21 @@ func TestLoginWithoutOIDC(t *testing.T) {
 	}
 }
 
-func TestOpenAdminBootstrapRule(t *testing.T) {
-	// No admin group and no admin users configured: any authenticated
-	// user administers, so a fresh install cannot lock out its first
-	// operator. The rule closes itself the moment a group is set.
+func TestNoAdminRuleMeansNoAdministrator(t *testing.T) {
+	// No admin group and no admin users: config.Load refuses to start
+	// such a deployment, and if one is built by hand anyway, a signed-in
+	// user still does not administer.
 	fp := newFakeProvider(t)
 	fp.groups = []string{}
 	r, _, _ := oidcRouter(t, fp, "", "")
 	cookie := loginFlow(t, r, fp)
-	if rec := authed(t, r, http.MethodGet, "/admin/monitors", cookie); rec.Code != http.StatusOK {
-		t.Fatalf("bootstrap admin = %d, want 200", rec.Code)
+	if rec := authed(t, r, http.MethodGet, "/admin/monitors", cookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("admin without an admin rule = %d, want 403", rec.Code)
 	}
-	// /auth/me must report is_admin: true
 	if rec := authed(t, r, http.MethodGet, "/auth/me", cookie); rec.Code != http.StatusOK {
 		t.Fatalf("me = %d, want 200", rec.Code)
-	} else if !strings.Contains(rec.Body.String(), `"is_admin":true`) {
-		t.Fatalf("me in bootstrap mode must have is_admin: true, got: %s", rec.Body.String())
+	} else if !strings.Contains(rec.Body.String(), `"is_admin":false`) {
+		t.Fatalf("me without an admin rule must have is_admin: false, got: %s", rec.Body.String())
 	}
 }
 

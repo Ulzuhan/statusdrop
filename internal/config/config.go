@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/rand"
+	"errors"
 	"log"
 	"net/netip"
 	"net/url"
@@ -60,7 +61,7 @@ func Load() *Config {
 		EnrollURL:           getEnv("STATUSDROP_ENROLL_URL", ""),
 		AccountURL:          getEnv("STATUSDROP_ACCOUNT_URL", ""),
 		DBPath:              getEnv("STATUSDROP_DB_PATH", "./data/statusdrop.db"),
-		AdminGroup:          getEnv("STATUSDROP_ADMIN_GROUP", ""),
+		AdminGroup:          strings.TrimSpace(getEnv("STATUSDROP_ADMIN_GROUP", "")),
 		RequiredGroup:       strings.TrimSpace(getEnv("STATUSDROP_REQUIRED_GROUP", "")),
 		DevMode:             getEnvAsBool("STATUSDROP_DEV_MODE", false),
 		AllowPrivateTargets: getEnvAsBool("STATUSDROP_ALLOW_PRIVATE_TARGETS", false),
@@ -135,7 +136,21 @@ func Load() *Config {
 	}
 
 	cfg.refuseUnsafeDevMode()
+	if err := cfg.adminProblem(); err != nil {
+		log.Fatalf("[FATAL] %v. Refusing to start.", err)
+	}
 	return cfg
+}
+
+// adminProblem says why this configuration would let every signed-in user
+// administer, or nil. With OIDC on, someone must be named: an admin group
+// (STATUSDROP_ADMIN_GROUP) or admin users (STATUSDROP_ADMIN_USERS). Dev mode
+// is exempt, so a local run never needs a provider group.
+func (c *Config) adminProblem() error {
+	if c.DevMode || !c.IsOIDCConfigured() || c.AdminGroup != "" || len(c.AdminUsers) > 0 {
+		return nil
+	}
+	return errors.New("OIDC is configured but neither STATUSDROP_ADMIN_GROUP nor STATUSDROP_ADMIN_USERS is set, so every signed-in user would administer")
 }
 
 func (c *Config) refuseUnsafeDevMode() {
@@ -190,6 +205,9 @@ func (c *Config) IsOIDCConfigured() bool {
 	return c.OIDCIssuerURL != "" && c.OIDCClientID != ""
 }
 
+// IsAdmin applies the admin group when there is one, otherwise the admin
+// users. With neither, only dev mode administers: Load refuses that
+// configuration with OIDC on, and this keeps the rule closed if it is reached.
 func (c *Config) IsAdmin(username string, groups []string) bool {
 	if c.AdminGroup != "" {
 		for _, g := range groups {
@@ -200,7 +218,7 @@ func (c *Config) IsAdmin(username string, groups []string) bool {
 		return false
 	}
 	if len(c.AdminUsers) == 0 {
-		return true
+		return c.DevMode
 	}
 	return c.AdminUsers[username]
 }

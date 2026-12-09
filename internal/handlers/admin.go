@@ -21,10 +21,9 @@ type sessionKey struct{}
 
 // requireAdmin enforces a live OIDC session plus administration rights.
 // Unauthenticated browsers go to /auth/login; API callers get 401 JSON.
-// Administration means the provider's admin group (or the username
-// fallback) — except on a fresh install with neither configured, where
-// any authenticated user administers so the first operator is never
-// locked out. Set an admin group as soon as there are two people.
+// Administration means the provider's admin group, or the admin users when
+// there is no group. A deployment with OIDC and neither does not start
+// (config.Load), so a signed-in stranger is never an administrator.
 func (h *Handler) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session, err := h.auth.GetSession(r)
