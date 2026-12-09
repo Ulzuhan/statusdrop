@@ -104,6 +104,8 @@ func ValidateMonitor(kind, target string, intervalS int) error {
 	return nil
 }
 
+// CreateMonitor creates a public monitor. The API and the admin form create
+// private ones unless told otherwise; they call CreateMonitorWithVisibility.
 func CreateMonitor(db *DB, name, kind, target string, intervalS int) (*Monitor, error) {
 	return CreateMonitorWithVisibility(db, name, kind, target, intervalS, 1)
 }

@@ -208,7 +208,7 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 		`<label>Tipo<select name="kind"><option value="http">http</option><option value="tcp">tcp</option></select></label>`+
 		`<label>Objetivo<input name="target" required maxlength="2048" placeholder="https://example.com"></label>`+
 		`<label>Intervalo (s)<input name="interval_s" type="number" min="10" max="3600" value="%d"></label>`+
-		`<label>Visibilidad<select name="public"><option value="1">Público</option><option value="0">Interno</option></select></label>`+
+		`<label>Visibilidad<select name="public"><option value="0" selected>Interno</option><option value="1">Público</option></select></label>`+
 		`<button type="submit">Crear monitor</button></form></section>`, h.cfg.CheckIntervalS)
 
 	b.WriteString(`<section><h2>Incidencias activas</h2>`)
@@ -303,7 +303,7 @@ func (h *Handler) adminUICreateMonitor(w http.ResponseWriter, r *http.Request) {
 		}
 		interval = v
 	}
-	pub := 1
+	pub := 0
 	if rawPub := strings.TrimSpace(r.PostFormValue("public")); rawPub != "" {
 		v, err := strconv.Atoi(rawPub)
 		if err != nil || (v != 0 && v != 1) {

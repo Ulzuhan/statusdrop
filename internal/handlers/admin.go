@@ -107,7 +107,9 @@ func (h *Handler) adminCreateMonitor(w http.ResponseWriter, r *http.Request) {
 	if in.IntervalS == 0 {
 		in.IntervalS = h.cfg.CheckIntervalS
 	}
-	pubVal := 1
+	// Private unless the caller says public: a monitor shows up on the
+	// public page only by an explicit choice.
+	pubVal := 0
 	if in.Public != nil {
 		pubVal = *in.Public
 	}
