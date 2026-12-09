@@ -2,16 +2,25 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Ulzuhan/statusdrop/internal/database"
+)
+
+var (
+	ErrPrivateTargetBlocked = errors.New("probe target resolves to a private or reserved IP address")
+	cgnatPrefix             = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetPrefix           = netip.MustParsePrefix("0.0.0.0/8")
 )
 
 type ProbeResult struct {
@@ -21,46 +30,95 @@ type ProbeResult struct {
 	Err       string
 }
 
-// Probe dispatches by monitor kind. Unknown kinds fail closed: an
-// unrecognized kind is recorded as down, never skipped silently.
+func isPrivateOrReservedAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if !addr.IsValid() {
+		return true
+	}
+	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return true
+	}
+	if addr.Is4() {
+		if cgnatPrefix.Contains(addr) || thisNetPrefix.Contains(addr) {
+			return true
+		}
+		if addr == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+			return true
+		}
+	}
+	return false
+}
+
+func safeDialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return ErrPrivateTargetBlocked
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || isPrivateOrReservedAddr(addr) {
+		return ErrPrivateTargetBlocked
+	}
+	return nil
+}
+
+// Probe dispatches by monitor kind with private/reserved IP blocking enabled.
+// Unknown kinds fail closed: an unrecognized kind is recorded as down, never skipped silently.
 func Probe(kind, target string, timeout time.Duration) ProbeResult {
 	return ProbeWithContext(context.Background(), kind, target, timeout)
 }
 
 func ProbeWithContext(ctx context.Context, kind, target string, timeout time.Duration) ProbeResult {
+	return ProbeWithOptions(ctx, kind, target, timeout, false)
+}
+
+func ProbeWithOptions(ctx context.Context, kind, target string, timeout time.Duration, allowPrivate bool) ProbeResult {
 	switch kind {
 	case "http":
-		return ProbeHTTPWithContext(ctx, target, timeout)
+		return ProbeHTTPWithOptions(ctx, target, timeout, allowPrivate)
 	case "tcp":
-		return ProbeTCPWithContext(ctx, target, timeout)
+		return ProbeTCPWithOptions(ctx, target, timeout, allowPrivate)
 	default:
 		return ProbeResult{Err: "unknown monitor kind"}
 	}
 }
 
-var noRedirectClient = &http.Client{
-	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
-	Transport: &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          100,
-		MaxIdleConnsPerHost:   10,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-	},
+func newNoRedirectClient(allowPrivate bool) *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	if !allowPrivate {
+		dialer.Control = safeDialControl
+	}
+	return &http.Client{
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           dialer.DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			MaxIdleConnsPerHost:   10,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+	}
 }
 
-// CloseIdleTransport closes any idle keep-alive connections pooled in the HTTP probe client.
+var (
+	safeNoRedirectClient         = newNoRedirectClient(false)
+	allowPrivateNoRedirectClient = newNoRedirectClient(true)
+)
+
+// CloseIdleTransport closes any idle keep-alive connections pooled in the HTTP probe clients.
 func CloseIdleTransport() {
-	if tr, ok := noRedirectClient.Transport.(*http.Transport); ok {
-		tr.CloseIdleConnections()
+	for _, client := range []*http.Client{safeNoRedirectClient, allowPrivateNoRedirectClient} {
+		if tr, ok := client.Transport.(*http.Transport); ok {
+			tr.CloseIdleConnections()
+		}
 	}
 }
 
@@ -72,6 +130,10 @@ func ProbeHTTP(target string, timeout time.Duration) ProbeResult {
 }
 
 func ProbeHTTPWithContext(ctx context.Context, target string, timeout time.Duration) ProbeResult {
+	return ProbeHTTPWithOptions(ctx, target, timeout, false)
+}
+
+func ProbeHTTPWithOptions(ctx context.Context, target string, timeout time.Duration, allowPrivate bool) ProbeResult {
 	start := time.Now()
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -80,8 +142,12 @@ func ProbeHTTPWithContext(ctx context.Context, target string, timeout time.Durat
 	if err != nil {
 		return ProbeResult{Err: err.Error()}
 	}
-	req.Header.Set("User-Agent", "StatusDrop/0.4 (+https://github.com/Ulzuhan/statusdrop)")
-	resp, err := noRedirectClient.Do(req)
+	req.Header.Set("User-Agent", "StatusDrop/0.5 (+https://github.com/Ulzuhan/statusdrop)")
+	client := safeNoRedirectClient
+	if allowPrivate {
+		client = allowPrivateNoRedirectClient
+	}
+	resp, err := client.Do(req)
 	latency := int(time.Since(start).Milliseconds())
 	if latency < 0 {
 		latency = 0
@@ -107,10 +173,17 @@ func ProbeTCP(target string, timeout time.Duration) ProbeResult {
 }
 
 func ProbeTCPWithContext(ctx context.Context, target string, timeout time.Duration) ProbeResult {
+	return ProbeTCPWithOptions(ctx, target, timeout, false)
+}
+
+func ProbeTCPWithOptions(ctx context.Context, target string, timeout time.Duration, allowPrivate bool) ProbeResult {
 	start := time.Now()
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	d := net.Dialer{Timeout: timeout}
+	if !allowPrivate {
+		d.Control = safeDialControl
+	}
 	conn, err := d.DialContext(timeoutCtx, "tcp", target)
 	latency := int(time.Since(start).Milliseconds())
 	if latency < 0 {
@@ -124,14 +197,18 @@ func ProbeTCPWithContext(ctx context.Context, target string, timeout time.Durati
 }
 
 type Prober struct {
-	db            *database.DB
-	interval      time.Duration
-	timeout       time.Duration
-	failThreshold int
-	okThreshold   int
-	retentionDays int
-	now           func() time.Time
+	db                  *database.DB
+	interval            time.Duration
+	timeout             time.Duration
+	failThreshold       int
+	okThreshold         int
+	retentionDays       int
+	allowPrivateTargets bool
+	notifier            *WebhookNotifier
+	now                 func() time.Time
 
+	sem        chan struct{}
+	wg         sync.WaitGroup
 	mu         sync.Mutex
 	consecFail map[string]int
 	consecOK   map[string]int
@@ -164,6 +241,7 @@ func NewProber(db *database.DB, interval, timeout time.Duration, failThreshold, 
 		okThreshold:   okThreshold,
 		retentionDays: retentionDays,
 		now:           time.Now,
+		sem:           make(chan struct{}, maxConcurrentProbes),
 		consecFail:    map[string]int{},
 		consecOK:      map[string]int{},
 		lastRun:       map[string]time.Time{},
@@ -171,25 +249,40 @@ func NewProber(db *database.DB, interval, timeout time.Duration, failThreshold, 
 	}
 }
 
-// Start ticks every second and probes monitors whose schedule is due.
-// One goroutine, one process: single-node by design, like the rest of
-// the house. Stops when ctx is cancelled.
+// SetAllowPrivateTargets controls whether probes are allowed to connect to
+// private, loopback, or link-local IP addresses (disabled by default for SSRF protection).
+func (p *Prober) SetAllowPrivateTargets(allow bool) {
+	p.mu.Lock()
+	p.allowPrivateTargets = allow
+	p.mu.Unlock()
+}
+
+// SetNotifier attaches an optional asynchronous WebhookNotifier for incident transitions.
+func (p *Prober) SetNotifier(n *WebhookNotifier) {
+	p.mu.Lock()
+	p.notifier = n
+	p.mu.Unlock()
+}
+
+// Start ticks every second and dispatches probes asynchronously for monitors whose
+// schedule is due without blocking slow monitors on the ticker loop. Stops when ctx is cancelled.
 func (p *Prober) Start(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	p.RunOnce(ctx)
+	p.dispatchDue(ctx, p.now())
 	for {
 		select {
 		case <-ctx.Done():
+			p.wg.Wait()
 			return
 		case now := <-ticker.C:
-			p.runDue(ctx, now)
+			p.dispatchDue(ctx, now)
 			p.maybePrune(now)
 		}
 	}
 }
 
-// RunOnce probes every active monitor whose schedule is due.
+// RunOnce probes every active monitor whose schedule is due and waits for completion.
 func (p *Prober) RunOnce(ctx context.Context) {
 	p.runDue(ctx, p.now())
 }
@@ -202,6 +295,78 @@ type probeOutcome struct {
 
 const maxConcurrentProbes = 32
 
+func (p *Prober) monitorInterval(m *database.Monitor) time.Duration {
+	if m.IntervalS > 0 {
+		interval := time.Duration(m.IntervalS) * time.Second
+		if interval < 10*time.Second {
+			return 10 * time.Second
+		}
+		return interval
+	}
+	if p.interval < 10*time.Second {
+		return 10 * time.Second
+	}
+	return p.interval
+}
+
+func (p *Prober) dispatchDue(ctx context.Context, now time.Time) {
+	monitors, err := database.ListMonitors(p.db)
+	if err != nil {
+		log.Printf("[PROBER] Failed to list monitors: %v", err)
+		return
+	}
+	var due []*database.Monitor
+	p.mu.Lock()
+	p.cleanupStaleLocked(monitors)
+	allowPrivate := p.allowPrivateTargets
+	for _, m := range monitors {
+		if m.Active != 1 || p.inFlight[m.ID] {
+			continue
+		}
+		interval := p.monitorInterval(m)
+		last, seen := p.lastRun[m.ID]
+		if seen && now.Sub(last) < interval {
+			continue
+		}
+		p.inFlight[m.ID] = true
+		due = append(due, m)
+	}
+	p.mu.Unlock()
+
+	for idx, m := range due {
+		if ctx.Err() != nil {
+			p.mu.Lock()
+			for _, rem := range due[idx:] {
+				delete(p.inFlight, rem.ID)
+			}
+			p.mu.Unlock()
+			return
+		}
+		select {
+		case p.sem <- struct{}{}:
+		default:
+			p.mu.Lock()
+			delete(p.inFlight, m.ID)
+			p.mu.Unlock()
+			continue
+		}
+		p.wg.Add(1)
+		go func(mon *database.Monitor) {
+			defer p.wg.Done()
+			defer func() { <-p.sem }()
+			ts := p.now()
+			res := ProbeWithOptions(ctx, mon.Kind, mon.Target, p.timeout, allowPrivate)
+			if ctx.Err() != nil && !res.OK {
+				p.mu.Lock()
+				delete(p.inFlight, mon.ID)
+				p.mu.Unlock()
+				return
+			}
+			p.recordOutcome(mon, res, ts)
+		}(m)
+	}
+}
+
 // ProbeAll probes every active monitor concurrently regardless of schedule. Used by
 // tests and by a future manual "check now" action; Start never calls it.
 func (p *Prober) ProbeAll(ctx context.Context) {
@@ -213,8 +378,9 @@ func (p *Prober) ProbeAll(ctx context.Context) {
 	var due []*database.Monitor
 	p.mu.Lock()
 	p.cleanupStaleLocked(monitors)
+	allowPrivate := p.allowPrivateTargets
 	for _, m := range monitors {
-		if m.Active != 1 {
+		if m.Active != 1 || p.inFlight[m.ID] {
 			continue
 		}
 		select {
@@ -231,7 +397,6 @@ func (p *Prober) ProbeAll(ctx context.Context) {
 		return
 	}
 	outcomesCh := make(chan probeOutcome, len(due))
-	sem := make(chan struct{}, maxConcurrentProbes)
 	var wg sync.WaitGroup
 	for idx, m := range due {
 		select {
@@ -242,14 +407,14 @@ func (p *Prober) ProbeAll(ctx context.Context) {
 			}
 			p.mu.Unlock()
 			goto waitProbeAll
-		case sem <- struct{}{}:
+		case p.sem <- struct{}{}:
 		}
 		wg.Add(1)
 		go func(mon *database.Monitor) {
 			defer wg.Done()
-			defer func() { <-sem }()
+			defer func() { <-p.sem }()
 			ts := p.now()
-			res := ProbeWithContext(ctx, mon.Kind, mon.Target, p.timeout)
+			res := ProbeWithOptions(ctx, mon.Kind, mon.Target, p.timeout, allowPrivate)
 			outcomesCh <- probeOutcome{m: mon, res: res, ts: ts}
 		}(m)
 	}
@@ -281,14 +446,12 @@ func (p *Prober) runDue(ctx context.Context, now time.Time) {
 	var due []*database.Monitor
 	p.mu.Lock()
 	p.cleanupStaleLocked(monitors)
+	allowPrivate := p.allowPrivateTargets
 	for _, m := range monitors {
 		if m.Active != 1 || p.inFlight[m.ID] {
 			continue
 		}
-		interval := time.Duration(m.IntervalS) * time.Second
-		if interval < 10*time.Second {
-			interval = 10 * time.Second
-		}
+		interval := p.monitorInterval(m)
 		last, seen := p.lastRun[m.ID]
 		if seen && now.Sub(last) < interval {
 			continue
@@ -301,7 +464,6 @@ func (p *Prober) runDue(ctx context.Context, now time.Time) {
 		return
 	}
 	outcomesCh := make(chan probeOutcome, len(due))
-	sem := make(chan struct{}, maxConcurrentProbes)
 	var wg sync.WaitGroup
 	for idx, m := range due {
 		select {
@@ -312,14 +474,14 @@ func (p *Prober) runDue(ctx context.Context, now time.Time) {
 			}
 			p.mu.Unlock()
 			goto waitRunDue
-		case sem <- struct{}{}:
+		case p.sem <- struct{}{}:
 		}
 		wg.Add(1)
 		go func(mon *database.Monitor) {
 			defer wg.Done()
-			defer func() { <-sem }()
+			defer func() { <-p.sem }()
 			ts := p.now()
-			res := ProbeWithContext(ctx, mon.Kind, mon.Target, p.timeout)
+			res := ProbeWithOptions(ctx, mon.Kind, mon.Target, p.timeout, allowPrivate)
 			outcomesCh <- probeOutcome{m: mon, res: res, ts: ts}
 		}(m)
 	}
@@ -359,6 +521,7 @@ func (p *Prober) recordOutcome(m *database.Monitor, res ProbeResult, now time.Ti
 
 	var shouldClose, shouldOpen bool
 	p.mu.Lock()
+	notifier := p.notifier
 	delete(p.inFlight, m.ID)
 	p.lastRun[m.ID] = now
 	if res.OK {
@@ -384,10 +547,30 @@ func (p *Prober) recordOutcome(m *database.Monitor, res ProbeResult, now time.Ti
 
 	if shouldClose {
 		if open, err := database.OpenIncidentForMonitor(p.db, m.ID); err == nil && open != nil {
-			_, _ = database.CloseIncident(p.db, open.ID, now.Unix())
+			if closed, closeErr := database.CloseIncident(p.db, open.ID, now.Unix()); closeErr == nil && closed != nil {
+				notifier.Notify(WebhookEvent{
+					Event:       "incident.closed",
+					Timestamp:   now.Unix(),
+					MonitorID:   m.ID,
+					MonitorName: m.Name,
+					Public:      m.Public == 1,
+					IncidentID:  closed.ID,
+					Title:       closed.Title,
+				})
+			}
 		}
 	} else if shouldOpen {
-		_, _ = database.CreateIncidentStrict(p.db, m.ID, m.Name+" presenta fallos", now.Unix())
+		if inc, openErr := database.CreateIncidentStrict(p.db, m.ID, m.Name+" presenta fallos", now.Unix()); openErr == nil && inc != nil {
+			notifier.Notify(WebhookEvent{
+				Event:       "incident.opened",
+				Timestamp:   now.Unix(),
+				MonitorID:   m.ID,
+				MonitorName: m.Name,
+				Public:      m.Public == 1,
+				IncidentID:  inc.ID,
+				Title:       inc.Title,
+			})
+		}
 	}
 }
 

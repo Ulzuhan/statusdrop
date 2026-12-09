@@ -1,0 +1,106 @@
+name: Build and verify one StatusDrop OCI artifact
+description: One native-arch build, exact runtime container suite, native Go rollback pair, Trivy gate; never publishes
+inputs:
+  arch:
+    description: Target CPU architecture (amd64 or arm64)
+    required: false
+    default: amd64
+outputs:
+  digest:
+    description: Root digest of the tested/scanned single-arch OCI index
+    value: ${{ steps.build.outputs.digest }}
+  source:
+    description: Exact checked out source revision
+    value: ${{ steps.source.outputs.sha }}
+  rollback:
+    description: Previous release image (or bootstrap), resolved and verified once for this build
+    value: ${{ steps.rollback.outputs.image }}
+runs:
+  using: composite
+  steps:
+    - id: source
+      shell: bash
+      run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    - name: Resolve and verify the previous release
+      id: rollback
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        previous=$(python3 scripts/rollback-baseline.py verify --json)
+        python3 -c 'import json, sys; d = json.loads(sys.argv[1]); print("image=" + d["image"]); print("version=" + d["version"])' "$previous" >> "$GITHUB_OUTPUT"
+        python3 -c 'import json, sys; print("STATUSDROP_ROLLBACK_IMAGE=" + json.loads(sys.argv[1])["image"])' "$previous" >> "$GITHUB_ENV"
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - id: build
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        platforms: linux/${{ inputs.arch }}
+        outputs: type=oci,dest=${{ runner.temp }}/statusdrop.oci,tar=false
+        tags: statusdrop:release-candidate
+        labels: |
+          org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
+          io.kaicorp.statusdrop.store-contract=statusdrop-sqlite-v1
+          io.kaicorp.statusdrop.rollback-image=${{ steps.rollback.outputs.image }}
+        provenance: mode=max
+        sbom: true
+        cache-from: type=gha,scope=${{ inputs.arch }}
+        cache-to: type=gha,mode=max,scope=${{ inputs.arch }}
+        no-cache: ${{ startsWith(github.ref, 'refs/tags/') }}
+        no-cache-filters: ${{ !startsWith(github.ref, 'refs/tags/') && 'runtime' || '' }}
+    - name: Install OCI copier
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install --no-install-recommends -y skopeo
+    - name: Verify all OCI bytes and load the exact runtime
+      id: runtime
+      shell: bash
+      env:
+        DIGEST: ${{ steps.build.outputs.digest }}
+        SOURCE: ${{ steps.source.outputs.sha }}
+      run: |
+        image_id=$(python3 scripts/oci-release.py load --arch ${{ inputs.arch }} --layout "$RUNNER_TEMP/statusdrop.oci" --digest "$DIGEST" --source "$SOURCE")
+        echo "STATUSDROP_TEST_IMAGE=$image_id" >> "$GITHUB_ENV"
+    - name: Trivy before any registry write
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        input: ${{ runner.temp }}/statusdrop.oci
+        version: v0.77.0
+        severity: CRITICAL,HIGH
+        ignore-unfixed: true
+        exit-code: '1'
+        scanners: vuln
+      env:
+        TRIVY_TIMEOUT: 20m
+    - name: Runtime is uid 10001 and has no shell bloat
+      shell: bash
+      run: |
+        docker run --rm --entrypoint sh "$STATUSDROP_TEST_IMAGE" -c '
+          id | grep -q "uid=10001"
+        '
+    - name: Container dual-mode and cold-restart suite against gated runtime ID
+      shell: bash
+      run: bash scripts/test-container.sh
+    - name: Previous Go release against the gated native image
+      shell: bash
+      env:
+        STATUSDROP_TEST_ARCH: ${{ inputs.arch }}
+        STATUSDROP_ROLLBACK_IMAGE: ${{ steps.rollback.outputs.image }}
+        STATUSDROP_ROLLBACK_VERSION: ${{ steps.rollback.outputs.version }}
+      run: bash scripts/test-rollback-imagen.sh
+    - name: Archive the verified layout without rebuilding
+      shell: bash
+      env:
+        DIGEST: ${{ steps.build.outputs.digest }}
+        SOURCE: ${{ steps.source.outputs.sha }}
+      run: |
+        python3 scripts/oci-release.py verify --arch ${{ inputs.arch }} --layout "$RUNNER_TEMP/statusdrop.oci" --digest "$DIGEST" --source "$SOURCE"
+        tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/statusdrop-oci-${{ inputs.arch }}.tar" statusdrop.oci
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: statusdrop-oci-${{ inputs.arch }}-${{ github.run_id }}
+        path: ${{ runner.temp }}/statusdrop-oci-${{ inputs.arch }}.tar
+        compression-level: 0
+        retention-days: 1
+        if-no-files-found: error

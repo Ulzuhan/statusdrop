@@ -40,15 +40,47 @@ func (a *AuthService) authorizeWithProvider(ctx context.Context, provider *oidc.
 	if info.Subject == "" || info.Subject != session.UserID {
 		return errAccessRevoked
 	}
-	var claims struct {
-		Groups []string `json:"groups"`
-	}
-	if err := info.Claims(&claims); err != nil {
+	var rawClaims map[string]json.RawMessage
+	if err := info.Claims(&rawClaims); err != nil {
 		return errAccessRevoked
 	}
+
+	var groups []string
+	if _, hasGroupsInUserInfo := rawClaims["groups"]; hasGroupsInUserInfo {
+		var claims struct {
+			Groups []string `json:"groups"`
+		}
+		if err := info.Claims(&claims); err != nil {
+			return errAccessRevoked
+		}
+		groups = claims.Groups
+	} else if strings.Count(token.AccessToken, ".") == 2 {
+		// Providers such as Supabase GoTrue return only `sub` from UserInfo
+		// and carry `groups` in the signed JWT access_token.
+		atVerifier := provider.Verifier(&oidc.Config{
+			SkipClientIDCheck:    true,
+			SkipIssuerCheck:      a.cfg.OIDCInternalBase != "",
+			SupportedSigningAlgs: []string{oidc.ES256, oidc.RS256},
+		})
+		at, err := atVerifier.Verify(ctx, token.AccessToken)
+		if err != nil || !isValidIssuer(at.Issuer, a.cfg.OIDCIssuerURL, a.cfg.OIDCInternalBase) {
+			return errAccessRevoked
+		}
+		if at.Subject != "" && at.Subject != session.UserID {
+			return errAccessRevoked
+		}
+		var atClaims struct {
+			Groups []string `json:"groups"`
+		}
+		if err := at.Claims(&atClaims); err != nil {
+			return errAccessRevoked
+		}
+		groups = atClaims.Groups
+	}
+
 	if a.cfg.RequiredGroup != "" {
 		hasRequired := false
-		for _, g := range claims.Groups {
+		for _, g := range groups {
 			if strings.EqualFold(strings.TrimSpace(g), a.cfg.RequiredGroup) {
 				hasRequired = true
 				break
@@ -58,7 +90,7 @@ func (a *AuthService) authorizeWithProvider(ctx context.Context, provider *oidc.
 			return errAccessRevoked
 		}
 	}
-	session.Groups = claims.Groups
+	session.Groups = groups
 	return nil
 }
 
@@ -68,11 +100,12 @@ func (a *AuthService) saveOIDCSession(ctx context.Context, session *Session, sid
 	if a.db == nil || session.UserID == "" || token.AccessToken == "" || !token.Valid() {
 		return errors.New("cannot establish a verifiable OIDC session")
 	}
-	tokenExpiry := session.CreatedAt + int64(SessionTTL/time.Second)
+	ttlSec := int64(a.sessionTTL() / time.Second)
+	tokenExpiry := session.CreatedAt + ttlSec
 	if !token.Expiry.IsZero() {
 		tokenExpiry = token.Expiry.Unix()
 	}
-	expires := min(tokenExpiry, session.CreatedAt+int64(SessionTTL/time.Second))
+	expires := min(tokenExpiry, session.CreatedAt+ttlSec)
 	sealed, err := seal([]byte(token.AccessToken), a.cfg.SessionSecret)
 	if err != nil {
 		return err
@@ -177,10 +210,13 @@ func (a *AuthService) BackchannelLogout(ctx context.Context, raw string) error {
 	}
 	// exp is optional on logout tokens; checked by hand below when present.
 	verifier := provider.Verifier(&oidc.Config{
-		ClientID: a.cfg.OIDCClientID, SkipIssuerCheck: a.cfg.OIDCInternalBase != "", SkipExpiryCheck: true,
+		ClientID:             a.cfg.OIDCClientID,
+		SkipIssuerCheck:      a.cfg.OIDCInternalBase != "",
+		SkipExpiryCheck:      true,
+		SupportedSigningAlgs: []string{oidc.ES256, oidc.RS256},
 	})
 	token, err := verifier.Verify(ctx, raw)
-	if err != nil || !emisorValido(token.Issuer, a.cfg.OIDCIssuerURL, a.cfg.OIDCInternalBase) {
+	if err != nil || !isValidIssuer(token.Issuer, a.cfg.OIDCIssuerURL, a.cfg.OIDCInternalBase) {
 		return errAccessRevoked
 	}
 	var claims struct {

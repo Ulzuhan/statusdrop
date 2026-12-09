@@ -1,37 +1,37 @@
 # ==============================================================================
 # Build Stage
 # ==============================================================================
-FROM golang:1.27-alpine AS builder
+FROM golang:1.27.4-alpine AS build
 
-WORKDIR /build
-
-RUN apk add --no-cache ca-certificates tzdata
+WORKDIR /src
 
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY . .
+COPY cmd ./cmd
+COPY internal ./internal
 
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
-    -ldflags="-s -w -extldflags '-static'" \
     -trimpath \
-    -o /build/bin/statusdrop ./cmd/statusdrop
+    -ldflags="-s -w" \
+    -o /out/statusdrop ./cmd/statusdrop
 
 # ==============================================================================
-# Production Runtime Stage (Hardened, Non-Root, Minimal)
+# Production Runtime Stage (Hardened, Non-Root uid 10001, Minimal)
 # ==============================================================================
-FROM alpine:3.21
+FROM alpine:3.24 AS runtime
 
-RUN addgroup -g 10001 -S statusdrop && \
-    adduser -u 10001 -S statusdrop -G statusdrop && \
-    mkdir -p /data && \
-    chown -R statusdrop:statusdrop /data && \
-    chmod 700 /data
+# Upgrade Alpine packages after the base tag and preserve uid 10001 for /data.
+RUN apk -U upgrade --no-cache \
+ && apk add --no-cache ca-certificates tzdata \
+ && addgroup -g 10001 -S statusdrop \
+ && adduser -u 10001 -S statusdrop -G statusdrop \
+ && mkdir -p /data \
+ && chown -R statusdrop:statusdrop /data \
+ && chmod 700 /data
 
-COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=builder /usr/share/zoneinfo /usr/share/zoneinfo
-COPY --from=builder /build/bin/statusdrop /usr/local/bin/statusdrop
+COPY --from=build /out/statusdrop /usr/local/bin/statusdrop
 
 USER statusdrop:statusdrop
 
@@ -44,6 +44,6 @@ ENV STATUSDROP_PORT=3468 \
     STATUSDROP_DB_PATH=/data/statusdrop.db
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD ["wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3468/healthz"]
+  CMD ["statusdrop", "health"]
 
 ENTRYPOINT ["/usr/local/bin/statusdrop"]

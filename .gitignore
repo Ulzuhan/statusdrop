@@ -18,3 +18,7 @@ data/
 # Salidas de compilación y cobertura
 /statusdrop
 *.out
+
+# Python bytecode
+__pycache__/
+*.py[cod]

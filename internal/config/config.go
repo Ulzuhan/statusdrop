@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/rand"
 	"log"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -10,30 +11,35 @@ import (
 )
 
 type Config struct {
-	Title            string
-	Port             int
-	Host             string
-	PublicURL        string
-	SessionSecret    []byte
-	OIDCClientID     string
-	OIDCClientSecret string
-	OIDCIssuerURL    string
-	OIDCInternalBase string
-	OIDCProviderName string
-	OIDCRedirectURI  string
-	EnrollURL        string
-	AccountURL       string
-	DBPath           string
-	AdminUsers       map[string]bool
-	AdminGroup       string
-	RequiredGroup    string
-	DevMode          bool
-	FooterLinks      bool
-	CheckIntervalS   int
-	TimeoutMS        int
-	FailThreshold    int
-	OKThreshold      int
-	RetentionDays    int
+	Title               string
+	Port                int
+	Host                string
+	PublicURL           string
+	SessionSecret       []byte
+	OIDCClientID        string
+	OIDCClientSecret    string
+	OIDCIssuerURL       string
+	OIDCInternalBase    string
+	OIDCRedirectURI     string
+	EnrollURL           string
+	AccountURL          string
+	DBPath              string
+	AdminUsers          map[string]bool
+	AdminGroup          string
+	RequiredGroup       string
+	DevMode             bool
+	AllowPrivateTargets bool
+	TrustedProxies      []netip.Prefix
+	SessionTTLHours     int
+	AccountSessionURL   string
+	WebhookURL          string
+	WebhookSecret       string
+	WebhookTimeoutMS    int
+	CheckIntervalS      int
+	TimeoutMS           int
+	FailThreshold       int
+	OKThreshold         int
+	RetentionDays       int
 }
 
 func Load() *Config {
@@ -42,28 +48,33 @@ func Load() *Config {
 		title = "StatusDrop"
 	}
 	cfg := &Config{
-		Title:            title,
-		Port:             getEnvAsInt("STATUSDROP_PORT", 3468),
-		Host:             getEnv("STATUSDROP_HOST", "0.0.0.0"),
-		PublicURL:        strings.TrimRight(getEnv("STATUSDROP_PUBLIC_URL", "http://localhost:3468"), "/"),
-		OIDCClientID:     getEnv("STATUSDROP_OIDC_CLIENT_ID", ""),
-		OIDCClientSecret: getEnv("STATUSDROP_OIDC_CLIENT_SECRET", ""),
-		OIDCIssuerURL:    recortarDiscovery(strings.TrimSpace(getEnv("STATUSDROP_OIDC_ISSUER", getEnv("STATUSDROP_OIDC_DISCOVERY_URL", "")))),
-		OIDCInternalBase: strings.TrimRight(getEnv("STATUSDROP_OIDC_INTERNAL_BASE", ""), "/"),
-		OIDCProviderName: strings.TrimSpace(getEnv("STATUSDROP_OIDC_PROVIDER_NAME", "your provider")),
-		OIDCRedirectURI:  getEnv("STATUSDROP_OIDC_REDIRECT_URI", "http://localhost:3468/auth/callback"),
-		EnrollURL:        getEnv("STATUSDROP_ENROLL_URL", ""),
-		AccountURL:       getEnv("STATUSDROP_ACCOUNT_URL", ""),
-		FooterLinks:      strings.TrimSpace(getEnv("STATUSDROP_FOOTER_LINKS", getEnv("KAICORP_FOOTER_LINKS", ""))) != "",
-		DBPath:           getEnv("STATUSDROP_DB_PATH", "./data/statusdrop.db"),
-		AdminGroup:       getEnv("STATUSDROP_ADMIN_GROUP", ""),
-		RequiredGroup:    strings.TrimSpace(getEnv("STATUSDROP_REQUIRED_GROUP", "")),
-		DevMode:          getEnvAsBool("STATUSDROP_DEV_MODE", false),
-		CheckIntervalS:   getEnvAsInt("STATUSDROP_CHECK_INTERVAL_S", 30),
-		TimeoutMS:        getEnvAsInt("STATUSDROP_TIMEOUT_MS", 8000),
-		FailThreshold:    getEnvAsInt("STATUSDROP_FAIL_THRESHOLD", 3),
-		OKThreshold:      getEnvAsInt("STATUSDROP_OK_THRESHOLD", 2),
-		RetentionDays:    getEnvAsInt("STATUSDROP_RETENTION_DAYS", 90),
+		Title:               title,
+		Port:                getEnvAsInt("STATUSDROP_PORT", 3468),
+		Host:                getEnv("STATUSDROP_HOST", "0.0.0.0"),
+		PublicURL:           strings.TrimRight(getEnv("STATUSDROP_PUBLIC_URL", "http://localhost:3468"), "/"),
+		OIDCClientID:        getEnv("STATUSDROP_OIDC_CLIENT_ID", ""),
+		OIDCClientSecret:    getEnv("STATUSDROP_OIDC_CLIENT_SECRET", ""),
+		OIDCIssuerURL:       trimDiscoverySuffix(strings.TrimSpace(getEnv("STATUSDROP_OIDC_ISSUER", getEnv("STATUSDROP_OIDC_DISCOVERY_URL", "")))),
+		OIDCInternalBase:    strings.TrimRight(getEnv("STATUSDROP_OIDC_INTERNAL_BASE", ""), "/"),
+		OIDCRedirectURI:     getEnv("STATUSDROP_OIDC_REDIRECT_URI", "http://localhost:3468/auth/callback"),
+		EnrollURL:           getEnv("STATUSDROP_ENROLL_URL", ""),
+		AccountURL:          getEnv("STATUSDROP_ACCOUNT_URL", ""),
+		DBPath:              getEnv("STATUSDROP_DB_PATH", "./data/statusdrop.db"),
+		AdminGroup:          getEnv("STATUSDROP_ADMIN_GROUP", ""),
+		RequiredGroup:       strings.TrimSpace(getEnv("STATUSDROP_REQUIRED_GROUP", "")),
+		DevMode:             getEnvAsBool("STATUSDROP_DEV_MODE", false),
+		AllowPrivateTargets: getEnvAsBool("STATUSDROP_ALLOW_PRIVATE_TARGETS", false),
+		TrustedProxies:      parseTrustedProxies(getEnv("STATUSDROP_TRUSTED_PROXIES", "")),
+		SessionTTLHours:     getEnvAsInt("STATUSDROP_SESSION_TTL_HOURS", 12),
+		AccountSessionURL:   getEnv("STATUSDROP_ACCOUNT_SESSION_URL", ""),
+		WebhookURL:          getEnv("STATUSDROP_WEBHOOK_URL", ""),
+		WebhookSecret:       os.Getenv("STATUSDROP_WEBHOOK_SECRET"),
+		WebhookTimeoutMS:    getEnvAsInt("STATUSDROP_WEBHOOK_TIMEOUT_MS", 5000),
+		CheckIntervalS:      getEnvAsInt("STATUSDROP_CHECK_INTERVAL_S", 30),
+		TimeoutMS:           getEnvAsInt("STATUSDROP_TIMEOUT_MS", 8000),
+		FailThreshold:       getEnvAsInt("STATUSDROP_FAIL_THRESHOLD", 3),
+		OKThreshold:         getEnvAsInt("STATUSDROP_OK_THRESHOLD", 2),
+		RetentionDays:       getEnvAsInt("STATUSDROP_RETENTION_DAYS", 90),
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		log.Printf("[WARN] STATUSDROP_PORT %d out of valid range [1, 65535]; defaulting to 3468", cfg.Port)
@@ -71,6 +82,18 @@ func Load() *Config {
 	}
 	cfg.AccountURL = validateHTTPURL("STATUSDROP_ACCOUNT_URL", cfg.AccountURL)
 	cfg.EnrollURL = validateHTTPURL("STATUSDROP_ENROLL_URL", cfg.EnrollURL)
+	cfg.AccountSessionURL = validateHTTPURL("STATUSDROP_ACCOUNT_SESSION_URL", cfg.AccountSessionURL)
+	cfg.WebhookURL = validateHTTPURL("STATUSDROP_WEBHOOK_URL", cfg.WebhookURL)
+	if cfg.SessionTTLHours < 1 {
+		cfg.SessionTTLHours = 1
+	} else if cfg.SessionTTLHours > 24 {
+		cfg.SessionTTLHours = 24
+	}
+	if cfg.WebhookTimeoutMS < 500 {
+		cfg.WebhookTimeoutMS = 5000
+	} else if cfg.WebhookTimeoutMS > 30000 {
+		cfg.WebhookTimeoutMS = 30000
+	}
 	if cfg.CheckIntervalS < 10 {
 		cfg.CheckIntervalS = 10
 	} else if cfg.CheckIntervalS > 3600 {
@@ -133,13 +156,34 @@ func isLoopbackHost(host string) bool {
 	return false
 }
 
-func recortarDiscovery(raw string) string {
-	const sufijo = ".well-known/openid-configuration"
-	recortado := strings.TrimSuffix(strings.TrimSpace(raw), "/")
-	if strings.HasSuffix(recortado, sufijo) {
-		return strings.TrimRight(strings.TrimSuffix(recortado, sufijo), "/")
+func trimDiscoverySuffix(raw string) string {
+	const suffix = ".well-known/openid-configuration"
+	trimmed := strings.TrimSuffix(strings.TrimSpace(raw), "/")
+	if strings.HasSuffix(trimmed, suffix) {
+		return strings.TrimRight(strings.TrimSuffix(trimmed, suffix), "/")
 	}
-	return recortado
+	return trimmed
+}
+
+func parseTrustedProxies(raw string) []netip.Prefix {
+	var prefixes []netip.Prefix
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(entry); err == nil {
+			prefixes = append(prefixes, netip.PrefixFrom(p.Addr().Unmap(), p.Bits()))
+			continue
+		}
+		if addr, err := netip.ParseAddr(entry); err == nil {
+			addr = addr.Unmap()
+			prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+			continue
+		}
+		log.Printf("[WARN] ignoring invalid STATUSDROP_TRUSTED_PROXIES entry %q", entry)
+	}
+	return prefixes
 }
 
 func (c *Config) IsOIDCConfigured() bool {

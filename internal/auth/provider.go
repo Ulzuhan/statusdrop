@@ -19,69 +19,69 @@ import (
 // public one, which is the only one it can reach and the one the token's
 // `iss` must match.
 
-// descubrirProveedor resolves the provider, over internalBase when given.
-func descubrirProveedor(ctx context.Context, issuer, internalBase string) (*oidc.Provider, error) {
+// discoverProvider resolves the provider, over internalBase when given.
+func discoverProvider(ctx context.Context, issuer, internalBase string) (*oidc.Provider, error) {
 	if internalBase == "" {
 		return oidc.NewProvider(ctx, issuer)
 	}
-	interno, err := enOrigen(issuer, internalBase)
+	internalURL, err := replaceOrigin(issuer, internalBase)
 	if err != nil {
 		return nil, fmt.Errorf("OIDC internal base is not a usable URL: %w", err)
 	}
 	// Fetch inside, keep validating `iss` as the public one: the token is
 	// signed for the public issuer and must stay that way.
-	return oidc.NewProvider(oidc.InsecureIssuerURLContext(ctx, issuer), interno)
+	return oidc.NewProvider(oidc.InsecureIssuerURLContext(ctx, issuer), internalURL)
 }
 
-// emisorValido accepts the public issuer and, when discovery goes inside,
+// isValidIssuer accepts the public issuer and, when discovery goes inside,
 // the internal one too: the provider derives `iss` from the Host it was
 // asked on, and the code exchange is made over the internal address. Both
 // are the same provider. Anything else is rejected.
-func emisorValido(recibido, issuer, internalBase string) bool {
-	aceptados := []string{issuer}
+func isValidIssuer(received, issuer, internalBase string) bool {
+	accepted := []string{issuer}
 	if internalBase != "" {
-		if interno, err := enOrigen(issuer, internalBase); err == nil && interno != issuer {
-			aceptados = append(aceptados, interno)
+		if internalURL, err := replaceOrigin(issuer, internalBase); err == nil && internalURL != issuer {
+			accepted = append(accepted, internalURL)
 		}
 	}
-	for _, esperado := range aceptados {
+	for _, expected := range accepted {
 		// Providers disagree about the trailing slash; the rest must match.
-		if strings.TrimRight(recibido, "/") == strings.TrimRight(esperado, "/") {
+		if strings.TrimRight(received, "/") == strings.TrimRight(expected, "/") {
 			return true
 		}
 	}
 	return false
 }
 
-// endpointPublico rewrites the authorization URL back to the public
+// publicAuthEndpoint rewrites the authorization URL back to the public
 // origin: discovery answered with internal addresses because that is
 // where it was asked, and the browser cannot reach those. The token
 // endpoint stays internal — that call is made by this server.
-func endpointPublico(endpoint oauth2.Endpoint, issuer string) (oauth2.Endpoint, error) {
-	publico, err := url.Parse(issuer)
+func publicAuthEndpoint(endpoint oauth2.Endpoint, issuer string) (oauth2.Endpoint, error) {
+	publicURL, err := url.Parse(issuer)
 	if err != nil {
 		return endpoint, err
 	}
-	reescrito, err := enOrigen(endpoint.AuthURL, publico.Scheme+"://"+publico.Host)
+	rewritten, err := replaceOrigin(endpoint.AuthURL, publicURL.Scheme+"://"+publicURL.Host)
 	if err != nil {
 		return endpoint, err
 	}
-	endpoint.AuthURL = reescrito
+	endpoint.AuthURL = rewritten
 	return endpoint, nil
 }
 
-// enOrigen swaps the origin of a URL while keeping its path.
-func enOrigen(destino, origen string) (string, error) {
-	u, err := url.Parse(destino)
+// replaceOrigin swaps the origin of a URL while keeping its path.
+func replaceOrigin(target, origin string) (string, error) {
+	u, err := url.Parse(target)
 	if err != nil {
 		return "", err
 	}
-	o, err := url.Parse(origen)
+	o, err := url.Parse(origin)
 	if err != nil {
 		return "", err
 	}
 	if o.Host == "" {
-		return "", fmt.Errorf("origin %q has no host", origen)
+		return "", fmt.Errorf("origin %q has no host", origin)
 	}
 	u.Scheme = o.Scheme
 	u.Host = o.Host

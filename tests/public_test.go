@@ -39,6 +39,7 @@ func TestBadgeAndUptimeAfterProbes(t *testing.T) {
 		t.Fatalf("seed monitor: %v", err)
 	}
 	p := services.NewProber(db, 30*time.Second, 2*time.Second, 3, 2, 90)
+	p.SetAllowPrivateTargets(true)
 	p.ProbeAll(context.Background())
 
 	req := httptest.NewRequest(http.MethodGet, "/badge/"+m.ID+".svg", nil)
@@ -96,7 +97,9 @@ func TestStatusJSONReflectsProbes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed monitor: %v", err)
 	}
-	services.NewProber(db, 30*time.Second, 2*time.Second, 3, 2, 90).ProbeAll(context.Background())
+	p := services.NewProber(db, 30*time.Second, 2*time.Second, 3, 2, 90)
+	p.SetAllowPrivateTargets(true)
+	p.ProbeAll(context.Background())
 
 	req := httptest.NewRequest(http.MethodGet, "/api/status.json", nil)
 	rec := httptest.NewRecorder()
@@ -108,6 +111,7 @@ func TestStatusJSONReflectsProbes(t *testing.T) {
 		Monitors []struct {
 			ID            string   `json:"id"`
 			Up            bool     `json:"up"`
+			Status        string   `json:"status"`
 			Up24h         int      `json:"up_24h"`
 			Pct           *float64 `json:"uptime_pct_24h"`
 			LatencyP9524h int      `json:"latency_p95_24h"`
@@ -119,8 +123,8 @@ func TestStatusJSONReflectsProbes(t *testing.T) {
 	if len(body.Monitors) != 1 || body.Monitors[0].ID != m.ID {
 		t.Fatalf("status.json monitors = %+v, want the seeded one", body.Monitors)
 	}
-	if !body.Monitors[0].Up {
-		t.Fatalf("expected monitor to have up=true, got false")
+	if !body.Monitors[0].Up || body.Monitors[0].Status != "operational" {
+		t.Fatalf("expected monitor to have up=true and status=operational, got up=%v status=%q", body.Monitors[0].Up, body.Monitors[0].Status)
 	}
 	if body.Monitors[0].Up24h < 1 {
 		t.Fatalf("up_24h = %d, want >= 1 after a probe", body.Monitors[0].Up24h)
@@ -237,6 +241,7 @@ func TestDaySeriesExactCountNoDoubleCounting(t *testing.T) {
 	}
 
 	p := services.NewProber(db, 30*time.Second, 2*time.Second, 3, 2, 90)
+	p.SetAllowPrivateTargets(true)
 	// Run exactly 2 probes
 	p.ProbeAll(context.Background())
 	p.ProbeAll(context.Background())
@@ -427,7 +432,7 @@ func TestIndexHTMLRendersMinimalCSSAndAdminLink(t *testing.T) {
 	if !strings.Contains(body, "<style>") || !strings.Contains(body, "system-ui") {
 		t.Fatalf("expected index HTML to contain minimal system-ui inline CSS, got: %s", body)
 	}
-	if !strings.Contains(body, `<a href="/admin/monitors">Admin</a>`) {
+	if !strings.Contains(body, `<a href="/admin">Admin</a>`) {
 		t.Fatalf("expected index HTML to contain admin footer link, got: %s", body)
 	}
 }
@@ -913,5 +918,96 @@ func TestIndexHTMLSemanticTimeAndThemeColor(t *testing.T) {
 	}
 	if !strings.Contains(body, "Investigating upstream connectivity") {
 		t.Fatalf("expected update message in body, got: %s", body)
+	}
+}
+
+func TestStatusJSONNoDataMonitorAndCacheInvalidation(t *testing.T) {
+	r, _, db := testRouterDev(t)
+	m, err := database.CreateMonitor(db, "fresh-mon", "http", "https://example.com", 30)
+	if err != nil {
+		t.Fatalf("create monitor: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/status.json", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status.json = %d, want 200", rec.Code)
+	}
+	var body struct {
+		Monitors []struct {
+			ID     string `json:"id"`
+			Up     bool   `json:"up"`
+			Status string `json:"status"`
+			Up24h  int    `json:"up_24h"`
+		} `json:"monitors"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(body.Monitors) != 1 || body.Monitors[0].Up || body.Monitors[0].Status != "no_data" {
+		t.Fatalf("expected unprobed monitor to have up=false, status=no_data; got %+v", body.Monitors)
+	}
+
+	// Recording a check bumps CheckVersion and immediately invalidates the 5s uptime cache.
+	if err := database.RecordCheck(db, m.ID, time.Now().Unix(), true, 15, 200, ""); err != nil {
+		t.Fatalf("record check: %v", err)
+	}
+	rec2 := httptest.NewRecorder()
+	r.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/status.json", nil))
+	if err := json.Unmarshal(rec2.Body.Bytes(), &body); err != nil {
+		t.Fatalf("unmarshal 2: %v", err)
+	}
+	if !body.Monitors[0].Up || body.Monitors[0].Status != "operational" || body.Monitors[0].Up24h != 1 {
+		t.Fatalf("expected cache invalidation to reflect new check immediately; got %+v", body.Monitors[0])
+	}
+}
+
+func TestPrivateMonitorsHiddenFromPublicEndpoints(t *testing.T) {
+	r, _, db := testRouterDev(t)
+	pubMon, err := database.CreateMonitorWithVisibility(db, "Public Web", "http", "https://status.example.com", 30, 1)
+	if err != nil {
+		t.Fatalf("create public monitor: %v", err)
+	}
+	privMon, err := database.CreateMonitorWithVisibility(db, "Internal Postgres", "tcp", "10.0.0.5:5432", 30, 0)
+	if err != nil {
+		t.Fatalf("create private monitor: %v", err)
+	}
+	now := time.Now().Unix()
+	_ = database.RecordCheck(db, pubMon.ID, now, true, 12, 200, "")
+	_ = database.RecordCheck(db, privMon.ID, now, false, 15, 0, "connection refused")
+	_, _ = database.CreateIncidentStrict(db, privMon.ID, "Internal DB Down", now)
+
+	// 1. HTML / only exposes Public Web, never Internal Postgres or its incident
+	idxRec := httptest.NewRecorder()
+	r.ServeHTTP(idxRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if idxRec.Code != http.StatusOK {
+		t.Fatalf("GET / = %d, want 200", idxRec.Code)
+	}
+	idxBody := idxRec.Body.String()
+	if !strings.Contains(idxBody, "Public Web") {
+		t.Fatalf("expected Public Web on /")
+	}
+	if strings.Contains(idxBody, "Internal Postgres") || strings.Contains(idxBody, "Internal DB Down") {
+		t.Fatalf("private monitor or incident leaked on /: %s", idxBody)
+	}
+
+	// 2. /api/status.json only lists Public Web
+	jsonRec := httptest.NewRecorder()
+	r.ServeHTTP(jsonRec, httptest.NewRequest(http.MethodGet, "/api/status.json", nil))
+	if jsonRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/status.json = %d, want 200", jsonRec.Code)
+	}
+	if strings.Contains(jsonRec.Body.String(), privMon.ID) || strings.Contains(jsonRec.Body.String(), "Internal Postgres") || strings.Contains(jsonRec.Body.String(), "Internal DB Down") {
+		t.Fatalf("private monitor leaked in /api/status.json: %s", jsonRec.Body.String())
+	}
+
+	// 3. /badge/{id}.svg and /api/monitors/{id}/uptime return 404 for private monitors
+	for _, ep := range []string{"/badge/" + privMon.ID + ".svg", "/api/monitors/" + privMon.ID + "/uptime"} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ep, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s for private monitor = %d, want 404", ep, rec.Code)
+		}
 	}
 }
