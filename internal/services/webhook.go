@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/Ulzuhan/statusdrop/internal/buildinfo"
 )
 
 const (
@@ -148,7 +150,7 @@ func (w *WebhookNotifier) sendOnce(eventName string, body []byte) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "StatusDrop/0.6 (+https://github.com/Ulzuhan/statusdrop)")
+	req.Header.Set("User-Agent", buildinfo.UserAgent())
 	req.Header.Set("X-StatusDrop-Event", eventName)
 	if w.secret != "" {
 		mac := hmac.New(sha256.New, []byte(w.secret))

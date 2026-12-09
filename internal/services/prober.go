@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Ulzuhan/statusdrop/internal/buildinfo"
 	"github.com/Ulzuhan/statusdrop/internal/database"
 )
 
@@ -142,7 +143,7 @@ func ProbeHTTPWithOptions(ctx context.Context, target string, timeout time.Durat
 	if err != nil {
 		return ProbeResult{Err: err.Error()}
 	}
-	req.Header.Set("User-Agent", "StatusDrop/0.5 (+https://github.com/Ulzuhan/statusdrop)")
+	req.Header.Set("User-Agent", buildinfo.UserAgent())
 	client := safeNoRedirectClient
 	if allowPrivate {
 		client = allowPrivateNoRedirectClient
