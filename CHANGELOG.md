@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## v0.6.1 — Sign-in After an Expired Session (2026-12-10)
+
+No change to the schema (`statusdrop-sqlite-v1`), the API, sessions or the configuration: 0.6.1 replaces 0.6.0 in place.
 
 - **Sign-in After an Expired Session:** With OIDC configured, the Content-Security-Policy's `form-action` also allows the issuer's origin (`scheme://host`). An `/admin` form posted after the session ended is redirected to `/auth/login` and on to the provider, and browsers check `form-action` on every hop of that redirect, so `form-action 'self'` alone blocked the way back to sign in. Without OIDC it stays `'self'`.
 
