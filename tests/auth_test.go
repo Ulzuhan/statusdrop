@@ -585,3 +585,52 @@ func TestES256GoTrueStyleAccessTokenGroupsAndSSOQuery(t *testing.T) {
 		t.Fatalf("expected 400 for missing required group in ES256 access_token, got %d", cb2Rec.Code)
 	}
 }
+
+// The provider's origin is allowed as a form target: an /admin form posted
+// after the session ended is redirected to /auth/login and on to the
+// provider, and browsers check form-action on every hop of that redirect.
+func TestCSPFormActionAllowsTheProvider(t *testing.T) {
+	fp := newFakeProvider(t)
+	r, _, _ := oidcRouter(t, fp, "ops-admins", "")
+	cookie := loginFlow(t, r, fp)
+	if rec := authed(t, r, http.MethodPost, "/auth/logout", cookie); rec.Code != http.StatusSeeOther {
+		t.Fatalf("logout = %d, want 303", rec.Code)
+	}
+
+	form := httptest.NewRequest(http.MethodPost, "/admin/ui/monitors",
+		strings.NewReader("name=api&kind=http&target=https%3A%2F%2Fexample.com%2F&interval_s=60"))
+	form.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	form.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	form.Header.Set("Sec-Fetch-Site", "same-origin")
+	form.Header.Set("Cookie", cookie)
+	posted := httptest.NewRecorder()
+	r.ServeHTTP(posted, form)
+	if posted.Code != http.StatusSeeOther || posted.Header().Get("Location") != "/auth/login" {
+		t.Fatalf("form posted with an ended session = %d loc=%q, want 303 -> /auth/login", posted.Code, posted.Header().Get("Location"))
+	}
+	csp := posted.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "form-action 'self' "+fp.url()+";") {
+		t.Fatalf("CSP form-action does not name the provider %s: %q", fp.url(), csp)
+	}
+	if !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "base-uri 'none'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("CSP lost its base: %q", csp)
+	}
+
+	login := httptest.NewRecorder()
+	r.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+	if login.Code != http.StatusSeeOther {
+		t.Fatalf("login = %d, want 303 to the provider", login.Code)
+	}
+	to, err := url.Parse(login.Header().Get("Location"))
+	if err != nil || to.Scheme+"://"+to.Host != fp.url() {
+		t.Fatalf("/auth/login sends the browser to %q, outside form-action in %q", login.Header().Get("Location"), csp)
+	}
+
+	// Without OIDC there is no provider to allow.
+	dev, _, _ := testRouterDev(t)
+	rec := httptest.NewRecorder()
+	dev.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if devCSP := rec.Header().Get("Content-Security-Policy"); !strings.HasSuffix(devCSP, "form-action 'self';") {
+		t.Fatalf("CSP without OIDC should allow only 'self' as a form target: %q", devCSP)
+	}
+}

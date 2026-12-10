@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -118,6 +119,7 @@ func (h *Handler) robotsTXT(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) securityHeaders(next http.Handler) http.Handler {
+	csp := "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action " + formAction(h.cfg) + ";"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.cfg != nil && !h.cfg.DevMode {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -129,9 +131,22 @@ func (h *Handler) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 		w.Header().Set("X-DNS-Prefetch-Control", "off")
 		w.Header().Set("Permissions-Policy", "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self';")
+		w.Header().Set("Content-Security-Policy", csp)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// formAction allows the provider's origin besides our own: a form posted
+// after the session expired is redirected to sign in, and browsers apply
+// form-action to every hop of that redirect.
+func formAction(cfg *config.Config) string {
+	sources := "'self'"
+	if cfg != nil && cfg.IsOIDCConfigured() {
+		if u, err := url.Parse(cfg.OIDCIssuerURL); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+			sources += " " + u.Scheme + "://" + u.Host
+		}
+	}
+	return sources
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
