@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- **Sign-in After an Expired Session:** With OIDC configured, the Content-Security-Policy's `form-action` also allows the issuer's origin (`scheme://host`). An `/admin` form posted after the session ended is redirected to `/auth/login` and on to the provider, and browsers check `form-action` on every hop of that redirect, so `form-action 'self'` alone blocked the way back to sign in. Without OIDC it stays `'self'`.
+
 ## v0.6.0 — Dual Public/Internal Mode, GoTrue ES256 OIDC, Webhooks, KaiCorp Labs Chrome & CI/CD v2 (2026-12-09)
 
 Upgrading: with OIDC configured, set `STATUSDROP_ADMIN_GROUP` or `STATUSDROP_ADMIN_USERS` first, or StatusDrop will not start. A webhook to a private address now needs `STATUSDROP_WEBHOOK_ALLOW_PRIVATE=true`. `STATUSDROP_ACCOUNT_SESSION_URL` is gone.
