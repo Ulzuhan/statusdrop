@@ -21,6 +21,10 @@
 Every response carries `Content-Security-Policy: default-src 'self';
 style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors
 'none'; base-uri 'none'; form-action 'self';` and, outside dev mode, HSTS.
+With OIDC configured, `form-action` also allows the issuer's origin
+(`scheme://host`): an `/admin` form posted after the session ended is
+redirected through `/auth/login` to the provider, and browsers check
+`form-action` on every hop.
 
 ## Sessions and administrators
 
