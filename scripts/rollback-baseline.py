@@ -86,6 +86,38 @@ def registry_digest(tag):
     return digest
 
 
+# The registry and build attestations retain the original source revisions.
+# Pin both the current Git object and the original successful run. Only the
+# Git comparison uses the new revision. Verification always uses the original.
+_HISTORICAL = {
+    ("v0.6.0", "8c8791009cf0cddbf2b03a18b87f1d426799813f"): (
+        48401122801, "6c782e6ac02edb6284d79b38f96bbc785130376c8e2253e219cfc75b41931f65",
+    ),
+    ("v0.6.1", "00cbedac18dfba1a041b5ad4bb0575151d14cdbe"): (
+        48632062172, "653a5ffa5136732f0cf7a3ca1f231fce668eddd104462a024d5e7ea58cb7756b",
+    ),
+}
+
+
+def _published_source(tag, current, runs):
+    import hashlib
+
+    pinned = _HISTORICAL.get((tag, current))
+    if pinned is None:
+        return current
+    run_id, expected = pinned
+    for run in runs:
+        original = run.get("head_sha", "")
+        if (run.get("id") == run_id and run.get("path") == WORKFLOW
+                and run.get("event") == "push" and run.get("head_branch") == tag
+                and run.get("status") == "completed" and run.get("conclusion") == "success"
+                and (run.get("head_repository") or {}).get("full_name") == REPO
+                and isinstance(original, str) and re.fullmatch(r"[0-9a-f]{40}", original)
+                and hashlib.sha256(original.encode()).hexdigest() == expected):
+            return original
+    raise Refused("the original release record does not match the pinned source for " + tag)
+
+
 def resolve():
     """Highest vX.Y.Z tag <= VERSION that is not this commit, with its successful publication run.
 
@@ -106,6 +138,7 @@ def resolve():
     _, tag, source = max(eligible)
     runs = command("gh", "api", f"repos/{REPO}/actions/workflows/docker.yml/runs"
                    f"?event=push&branch={tag}&status=success&per_page=20").get("workflow_runs", [])
+    source = _published_source(tag, source, runs)
     runs = [r for r in runs if r.get("head_sha") == source and r.get("path") == WORKFLOW]
     if not runs:
         raise Refused("no successful publication of " + tag)
