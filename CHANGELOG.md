@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.7.0 — Service history and monitor administration (2026-12-14)
+
+- Explore 7, 30 or 90 days of service availability and inspect individual
+  days alongside 24-hour metrics. Empty, paused and unmeasured services
+  have distinct states. Failed refreshes show the last readings with a warning.
+- Manage monitors and follow incident updates in English, Spanish, French
+  and German. The public board and the administration forms remain usable
+  without JavaScript.
+- The binary embeds a React interface. Use `make build` with Node.js 26
+  and Go 1.27+ for source builds. Container users need no additional runtime.
+- The database schema, probe configuration, OIDC settings and API are unchanged.
+  Existing installations retain their monitors and visibility settings.
+
 ## v0.6.2 — Shared navigation (2026-12-14)
 
 - Serve the four-language KaiCorp header with native controls. Public status
