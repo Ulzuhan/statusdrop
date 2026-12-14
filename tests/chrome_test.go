@@ -63,8 +63,8 @@ func TestFamilyChromeIsOffByDefault(t *testing.T) {
 			t.Fatalf("%s: the credit to KaiCorp Labs is missing: %s", path, body)
 		}
 	}
-	if body := getBody(t, r, "/admin", nil); strings.Contains(body, ">Your tools<") {
-		t.Fatalf("Your tools shown without KAICORP_FOOTER_LINKS: %s", body)
+	if body := getBody(t, r, "/admin", nil); strings.Contains(body, ">My tools<") {
+		t.Fatalf("My tools shown without KAICORP_FOOTER_LINKS: %s", body)
 	}
 }
 
@@ -73,18 +73,18 @@ func TestFamilySwitcherListsEveryToolWithStatusDropCurrent(t *testing.T) {
 	body := getBody(t, r, "/", nil)
 
 	for _, want := range []string{
-		`<button type="button" class="kc-switcher-btn" popovertarget="kc-app-switcher" popovertargetaction="toggle" aria-controls="kc-app-switcher" aria-label="KaiCorp Labs apps"`,
-		`<nav id="kc-app-switcher" class="kc-switcher-panel" popover="auto" aria-label="KaiCorp Labs apps">`,
-		`<li><a href="/" class="kc-switcher-link" aria-current="page"><span class="kc-switcher-meta"><span>StatusDrop</span><span class="kc-switcher-desc">Service status</span></span><span class="kc-switcher-badge">Current</span></a></li>`,
-		`<a href="https://account.kaicorplabs.com/" class="kc-switcher-link">Your account</a>`,
-		`<a href="https://kaicorplabs.com/" class="kc-switcher-link">kaicorplabs.com</a>`,
+		`class="kn-trigger" popoverTarget="kc-app-switcher"`,
+		`<nav id="kc-app-switcher" popover="auto" class="kn-pop" aria-label="Switch apps">`,
+		`<a href="/" aria-current="page">`,
+		`<div class="kn-foot"><a href="https://kaicorplabs.com/">`,
+		`<a href="https://account.kaicorplabs.com/">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("switcher is missing %q:\n%s", want, body)
 		}
 	}
-	if n := strings.Count(body, `class="kc-switcher-link">`); n != 7+2 {
-		t.Fatalf("switcher has %d plain links, want the 7 other tools and 2 in its foot", n)
+	if n := strings.Count(body, `class="kc-switcher-link">`); n != 7 {
+		t.Fatalf("switcher has %d plain links, want the 7 other tools", n)
 	}
 	for _, host := range familyHosts {
 		if !strings.Contains(body, `<li><a href="`+host+`" class="kc-switcher-link">`) {
@@ -148,10 +148,10 @@ func TestAdminHeaderCarriesTheFamilyLinks(t *testing.T) {
 	r := chromeRouter(t, true)
 	body := getBody(t, r, "/admin", nil)
 	for _, want := range []string{
-		`<a href="https://account.kaicorplabs.com/">Your tools</a>`,
+		`<a href="https://account.kaicorplabs.com/">My tools</a>`,
 		`<form class="inline" method="POST" action="/auth/logout"><button type="submit">Sign out</button></form>`,
 		`<li><a href="https://trippanel.kaicorplabs.com/?sso=1" class="kc-switcher-link">`,
-		`<html lang="en">`,
+		`<html lang="en" data-theme="system">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/admin is missing %q: %s", want, body)
@@ -187,5 +187,21 @@ func TestKaiCorpFooterLinksIsReadFromTheEnvironment(t *testing.T) {
 	t.Setenv("KAICORP_FOOTER_LINKS", "1")
 	if !config.Load().FooterLinks {
 		t.Fatal("FooterLinks off with KAICORP_FOOTER_LINKS=1")
+	}
+}
+
+func TestNavigationPreferences(t *testing.T) {
+	r := chromeRouter(t, true)
+	for _, language := range []string{"es", "de", "fr", "en"} {
+		for _, mode := range []string{"system", "light", "dark"} {
+			body := getBody(t, r, "/?lang="+language+"&kc_theme="+mode+"&unrelated=ignored", nil)
+			if !strings.Contains(body, `class="kn" lang="`+language+`"`) || !strings.Contains(body, `data-theme="`+mode+`"`) || strings.Contains(body, "@@") || strings.Contains(body, "unrelated") || strings.Contains(body, "<script") {
+				t.Errorf("unexpected native header for %s/%s", language, mode)
+			}
+		}
+	}
+	body := getBody(t, r, "/?lang=bogus&kc_theme=invalid", nil)
+	if !strings.Contains(body, `class="kn" lang="en"`) || !strings.Contains(body, `data-theme="system"`) {
+		t.Error("invalid preference did not fall back")
 	}
 }

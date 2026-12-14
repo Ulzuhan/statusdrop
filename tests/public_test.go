@@ -432,7 +432,7 @@ func TestIndexHTMLRendersMinimalCSSAndAdminLink(t *testing.T) {
 	if !strings.Contains(body, "<style>") || !strings.Contains(body, "system-ui") {
 		t.Fatalf("expected index HTML to contain minimal system-ui inline CSS, got: %s", body)
 	}
-	if !strings.Contains(body, `<a href="/admin">Admin</a>`) {
+	if !strings.Contains(body, `href="/admin" aria-label="Administration"`) {
 		t.Fatalf("expected index HTML to contain admin footer link, got: %s", body)
 	}
 }

@@ -90,54 +90,55 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+	prefs := navigationPreferences(r)
+	b.WriteString(`<!doctype html><html lang="en" data-theme="` + prefs.mode + `"><head><meta charset="utf-8">` +
 		`<meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<meta name="color-scheme" content="light dark">` +
 		`<meta name="robots" content="noindex">` +
 		`<title>Admin — ` + html.EscapeString(h.cfg.Title) + `</title>` +
-		`<style>` + chromeCSS +
-		`body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:1040px;margin:2rem auto;padding:0 1rem;color:var(--text);background:#fff;line-height:1.5}` +
-		`h1{font-size:1.5rem;margin:0 0 1rem}h2{font-size:1.15rem;margin:2rem 0 0.75rem 0}` +
-		`.filters{display:flex;align-items:center;gap:0.75rem;font-size:0.9rem;flex-wrap:wrap}` +
-		`.notice{padding:0.75rem 1rem;border-radius:6px;margin-bottom:1rem;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534}` +
-		`.notice.err{background:#fff5f5;border-color:#fed7d7;color:#c53030}` +
-		`.badge{display:inline-block;padding:0.12rem 0.45rem;border-radius:4px;font-size:0.78rem;border:1px solid #d1d5db}` +
-		`.badge.pub{background:#ecfdf5;border-color:#a7f3d0;color:#065f46}` +
-		`.badge.priv{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}` +
-		`table{width:100%;border-collapse:collapse;margin-top:0.5rem}` +
-		`.table-wrap{overflow-x:auto}` +
-		`th,td{text-align:left;padding:0.55rem 0.65rem;border-bottom:1px solid var(--line);vertical-align:middle}` +
-		`thead th{font-size:0.8rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-2)}` +
-		`form.inline{display:inline}` +
-		`form.card{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0.65rem;padding:1rem;border:1px solid var(--line);border-radius:6px;margin-top:0.75rem;align-items:end}` +
-		`label{display:flex;flex-direction:column;font-size:0.82rem;gap:0.25rem}` +
-		`input,select,button{font:inherit;padding:0.4rem 0.6rem;border:1px solid #ccc;border-radius:4px;background:inherit;color:inherit}` +
-		`button{cursor:pointer;background:#f5f5f5}` +
-		`button.danger{color:#b91c1c;border-color:#fca5a5}` +
-		`.inc-item{border:1px solid #fed7d7;background:#fff5f5;border-radius:6px;padding:0.85rem 1rem;margin-bottom:0.75rem}` +
-		`.inc-closed{border:1px solid var(--line);border-radius:6px;padding:0.65rem 1rem;margin-bottom:0.5rem;font-size:0.9rem}` +
-		`.inc-forms{display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.6rem}` +
-		`details{display:inline-block;margin-left:0.25rem}details summary{cursor:pointer;font-size:0.85rem}` +
-		`@media(prefers-color-scheme:dark){` +
-		`body{background:#121212}` +
-		`input,select,button{border-color:#444;background:#1e1e1e}` +
-		`button{background:#252525}.notice{background:#132a1c;border-color:#235334;color:#86efac}` +
-		`.badge.pub{background:#132a1c;border-color:#235334;color:#86efac}` +
-		`.badge.priv{background:#172554;border-color:#1d4ed8;color:#93c5fd}` +
-		`.notice.err,.inc-item{background:#2d1515;border-color:#6b2121;color:#fca5a5}` +
-		`}` +
-		`</style></head><body>`)
+		`<link rel="stylesheet" href="/static/kc/nav.css"><style>` + prefs.themeCSS(chromeCSS+
+		`body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;color:var(--text);background:#fff;line-height:1.5}`+
+		`h1{font-size:1.5rem;margin:0 0 1rem}h2{font-size:1.15rem;margin:2rem 0 0.75rem 0}`+
+		`.filters{display:flex;align-items:center;gap:0.75rem;font-size:0.9rem;flex-wrap:wrap}`+
+		`.notice{padding:0.75rem 1rem;border-radius:6px;margin-bottom:1rem;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534}`+
+		`.notice.err{background:#fff5f5;border-color:#fed7d7;color:#c53030}`+
+		`.badge{display:inline-block;padding:0.12rem 0.45rem;border-radius:4px;font-size:0.78rem;border:1px solid #d1d5db}`+
+		`.badge.pub{background:#ecfdf5;border-color:#a7f3d0;color:#065f46}`+
+		`.badge.priv{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}`+
+		`table{width:100%;border-collapse:collapse;margin-top:0.5rem}`+
+		`.table-wrap{overflow-x:auto}`+
+		`th,td{text-align:left;padding:0.55rem 0.65rem;border-bottom:1px solid var(--line);vertical-align:middle}`+
+		`thead th{font-size:0.8rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-2)}`+
+		`form.inline{display:inline}`+
+		`form.card{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0.65rem;padding:1rem;border:1px solid var(--line);border-radius:6px;margin-top:0.75rem;align-items:end}`+
+		`label{display:flex;flex-direction:column;font-size:0.82rem;gap:0.25rem}`+
+		`input,select,button{font:inherit;padding:0.4rem 0.6rem;border:1px solid #ccc;border-radius:4px;background:inherit;color:inherit}`+
+		`button{cursor:pointer;background:#f5f5f5}`+
+		`button.danger{color:#b91c1c;border-color:#fca5a5}`+
+		`.inc-item{border:1px solid #fed7d7;background:#fff5f5;border-radius:6px;padding:0.85rem 1rem;margin-bottom:0.75rem}`+
+		`.inc-closed{border:1px solid var(--line);border-radius:6px;padding:0.65rem 1rem;margin-bottom:0.5rem;font-size:0.9rem}`+
+		`.inc-forms{display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.6rem}`+
+		`details{display:inline-block;margin-left:0.25rem}details summary{cursor:pointer;font-size:0.85rem}`+
+		`@media(prefers-color-scheme:dark){`+
+		`body{background:#121212}`+
+		`input,select,button{border-color:#444;background:#1e1e1e}`+
+		`button{background:#252525}.notice{background:#132a1c;border-color:#235334;color:#86efac}`+
+		`.badge.pub{background:#132a1c;border-color:#235334;color:#86efac}`+
+		`.badge.priv{background:#172554;border-color:#1d4ed8;color:#93c5fd}`+
+		`.notice.err,.inc-item{background:#2d1515;border-color:#6b2121;color:#fca5a5}`+
+		`}`+
+		`.board{max-width:1040px}`) + `</style></head><body>`)
 	var actions strings.Builder
-	actions.WriteString(`<span>Signed in as <strong>` + html.EscapeString(username) + `</strong></span>`)
+	actions.WriteString(`<details name="kn" class="profile"><summary aria-label="` + prefs.text["account"] + `"><svg class="kn-icon" aria-hidden="true"><use href="/static/kc/icons-v1.svg#user"></use></svg></summary><div class="kn-pop"><strong>` + html.EscapeString(username) + `</strong>`)
 	if h.cfg.FooterLinks {
-		actions.WriteString(`<a href="` + kcAccountURL + `">Your tools</a>`)
+		actions.WriteString(`<a href="` + kcAccountURL + `">` + prefs.text["tools"] + `</a>`)
 	}
 	if isAllowedURL(h.cfg.AccountURL) {
-		actions.WriteString(`<a href="` + html.EscapeString(h.cfg.AccountURL) + `" rel="noopener noreferrer">Your account</a>`)
+		actions.WriteString(`<a href="` + html.EscapeString(h.cfg.AccountURL) + `" rel="noopener noreferrer">` + prefs.text["account"] + `</a>`)
 	}
-	actions.WriteString(`<form class="inline" method="POST" action="/auth/logout"><button type="submit">Sign out</button></form>`)
-	h.writeHeader(&b, true, `<a href="/" class="brand">`+html.EscapeString(h.cfg.Title)+`</a>`, actions.String())
-	b.WriteString(`<main><h1>Administration</h1>`)
+	actions.WriteString(`<form class="inline" method="POST" action="/auth/logout"><button type="submit">` + prefs.text["logout"] + `</button></form></div></details>`)
+	h.writeHeader(&b, prefs, true, actions.String())
+	b.WriteString(`<div class="board"><main><h1>Administration</h1>`)
 
 	if msgCode := r.URL.Query().Get("msg"); msgCode != "" {
 		if text, ok := adminUINotices[msgCode]; ok {
@@ -288,7 +289,7 @@ func (h *Handler) adminDashboard(w http.ResponseWriter, r *http.Request) {
 
 	b.WriteString(`<p class="page-links"><a href="/">Public status page</a><a href="/api/status.json">Status API</a></p></main>`)
 	h.writeFooter(&b)
-	b.WriteString(`</body></html>`)
+	b.WriteString(`</div></body></html>`)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
