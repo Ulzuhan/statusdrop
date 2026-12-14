@@ -1,4 +1,4 @@
-.PHONY: all build run test bench clean docker-build
+.PHONY: all web build run test bench clean docker-build
 
 APP_NAME := statusdrop
 CMD_DIR := ./cmd/statusdrop
@@ -6,14 +6,18 @@ BUILD_DIR := ./bin
 
 all: test build
 
-build:
+web:
+	npm --prefix web ci --no-audit --no-fund
+	npm --prefix web run build
+
+build: web
 	@mkdir -p $(BUILD_DIR)
 	go build -ldflags="-s -w" -o $(BUILD_DIR)/$(APP_NAME) $(CMD_DIR)
 
-run:
+run: web
 	go run $(CMD_DIR)
 
-test:
+test: web
 	go test -v -race ./...
 
 bench:

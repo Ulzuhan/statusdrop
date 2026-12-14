@@ -1,0 +1,36 @@
+<h1>{{.t.manage}}</h1>
+{{if .notice}}<p {{if .bad}}class="notice err" role="alert"{{else}}class="notice" role="status"{{end}}>{{.notice}}</p>{{end}}
+<h2>{{.t.monitors}}</h2>
+<nav><a href="{{.filters}}">{{.t.all}}</a> · <a href="{{.filters}}{{if eq .filters "/admin"}}?{{else}}&{{end}}visibility=public">{{.t.public}}</a> · <a href="{{.filters}}{{if eq .filters "/admin"}}?{{else}}&{{end}}visibility=internal">{{.t.internal}}</a></nav>
+{{range .visible}}
+<details><summary>{{.Name}} · {{if .Public}}{{$.t.public}}{{else}}{{$.t.internal}}{{end}} · {{if .Active}}{{$.t.active}}{{else}}{{$.t.paused}}{{end}}</summary>
+<p>{{$.t.latest}} · {{with index $.checks .ID}}{{if .OK}}{{$.t.ok}}{{else}}{{$.t.fail}}{{end}} {{.Code}} · {{.LatencyMS}} ms · {{date .TS}}{{else}}{{$.t.noChecks}}{{end}} · <a href="/admin/monitors/{{.ID}}/checks">{{$.t.recentChecks}}</a></p>
+<form method="post" action="/admin/ui/monitors/{{.ID}}/edit{{$.query}}">
+<label>{{$.t.name}}<input name="name" required maxlength="120" value="{{.Name}}"></label>
+<label>{{$.t.kind}}<select name="kind"><option value="http" {{if eq .Kind "http"}}selected{{end}}>HTTP</option><option value="tcp" {{if eq .Kind "tcp"}}selected{{end}}>TCP</option></select></label>
+<label>{{$.t.target}}<input name="target" maxlength="2048" required value="{{.Target}}"></label>
+<label>{{$.t.interval}}<input name="interval_s" type="number" min="10" max="3600" required value="{{.IntervalS}}"></label>
+<label>{{$.t.visibility}}<select name="public"><option value="0" {{if not .Public}}selected{{end}}>{{$.t.internal}}</option><option value="1" {{if .Public}}selected{{end}}>{{$.t.public}}</option></select></label>
+<button>{{$.t.save}}</button></form>
+<form method="post" action="/admin/ui/monitors/{{.ID}}/toggle{{$.query}}"><button>{{if .Active}}{{$.t.pause}}{{else}}{{$.t.resume}}{{end}}</button></form>
+<details><summary>{{$.t.deleteMonitor}}</summary><p>{{$.t.deleteWarning}}</p><form method="post" action="/admin/ui/monitors/{{.ID}}/delete{{$.query}}"><button>{{$.t.delete}}</button></form></details>
+</details>{{else}}<p>{{.t.noMon}}</p>{{end}}
+<details><summary>{{.t.newMonitor}}</summary>
+<form method="post" action="/admin/ui/monitors{{.query}}">
+<label>{{.t.name}}<input name="name" required maxlength="120"></label>
+<label>{{.t.kind}}<select name="kind"><option value="http">HTTP</option><option value="tcp">TCP</option></select></label>
+<label>{{.t.target}}<input name="target" required maxlength="2048"></label>
+<label>{{.t.interval}}<input type="number" name="interval_s" min="10" max="3600" value="{{.interval}}"></label>
+<label>{{.t.visibility}}<select name="public"><option value="0">{{.t.internal}}</option><option value="1">{{.t.public}}</option></select></label>
+<button>{{.t.createMonitor}}</button></form></details>
+<h2>{{.t.activeIssues}}</h2>
+{{range .open}}<section><h3>{{index $.names .MonitorID}} · {{.Title}}</h3>
+{{range notes .Updates}}<p>{{date .TS}} · {{.Message}}</p>{{end}}
+<form method="post" action="/admin/ui/incidents/{{.ID}}/updates{{$.query}}"><label>{{$.t.note}}<input name="message" required maxlength="500"></label><button>{{$.t.addNote}}</button></form>
+<form method="post" action="/admin/ui/incidents/{{.ID}}/close{{$.query}}"><button>{{$.t.closeIssue}}</button></form></section>
+{{else}}<p>{{.t.noIssue}}</p>{{end}}
+{{if .monitors}}<details><summary>{{.t.openIssue}}</summary>
+<form method="post" action="/admin/ui/incidents{{.query}}">
+<label>{{.t.monitor}}<select name="monitor_id">{{range .monitors}}<option value="{{.ID}}">{{.Name}} · {{if .Public}}{{$.t.public}}{{else}}{{$.t.internal}}{{end}}</option>{{end}}</select></label>
+<label>{{.t.issueTitle}}<input name="title" required maxlength="200"></label><button>{{.t.openIssue}}</button></form></details>{{end}}
+<h2>{{.t.closed}}</h2>{{range .closed}}<p>{{index $.names .MonitorID}} · {{.Title}} · {{date .OpenedAt}} → {{date .ClosedAt}}</p>{{else}}<p>{{.t.noClosed}}</p>{{end}}

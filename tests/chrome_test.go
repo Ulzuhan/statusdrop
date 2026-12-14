@@ -91,8 +91,8 @@ func TestFamilySwitcherListsEveryToolWithStatusDropCurrent(t *testing.T) {
 			t.Fatalf("switcher is missing %s", host)
 		}
 	}
-	// No script: the browser itself exposes the popover's state.
-	if strings.Contains(body, "aria-expanded") || strings.Contains(body, "<script") {
+	// The native popover exposes its own state, regardless of React.
+	if strings.Contains(body, "aria-expanded") || unexpectedScript(body) {
 		t.Fatalf("the switcher must work without script: %s", body)
 	}
 }
@@ -195,7 +195,7 @@ func TestNavigationPreferences(t *testing.T) {
 	for _, language := range []string{"es", "de", "fr", "en"} {
 		for _, mode := range []string{"system", "light", "dark"} {
 			body := getBody(t, r, "/?lang="+language+"&kc_theme="+mode+"&unrelated=ignored", nil)
-			if !strings.Contains(body, `class="kn" lang="`+language+`"`) || !strings.Contains(body, `data-theme="`+mode+`"`) || strings.Contains(body, "@@") || strings.Contains(body, "unrelated") || strings.Contains(body, "<script") {
+			if !strings.Contains(body, `class="kn" lang="`+language+`"`) || !strings.Contains(body, `data-theme="`+mode+`"`) || strings.Contains(body, "@@") || strings.Contains(body, "unrelated") || unexpectedScript(body) {
 				t.Errorf("unexpected native header for %s/%s", language, mode)
 			}
 		}
@@ -204,4 +204,10 @@ func TestNavigationPreferences(t *testing.T) {
 	if !strings.Contains(body, `class="kn" lang="en"`) || !strings.Contains(body, `data-theme="system"`) {
 		t.Error("invalid preference did not fall back")
 	}
+}
+
+// The dashboard can load its own local module. The header has no script
+// dependency and the document must never include inline or remote code.
+func unexpectedScript(body string) bool {
+	return strings.Contains(strings.Replace(body, `<script type="module" src="/static/ui/app.js"></script>`, "", 1), "<script")
 }

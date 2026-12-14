@@ -10,7 +10,7 @@ import (
 
 // The KaiCorp Labs chrome: the app switcher in the header and the family
 // links in the footer, with LinkUp's markup and classes. They show only when
-// KAICORP_FOOTER_LINKS is set. There is no script: the switcher is a native
+// KAICORP_FOOTER_LINKS is set. No script is required: the switcher is a native
 // popover, and the browser reports its expanded state to assistive tech.
 
 //go:embed assets/kaicorp-mark.png
@@ -35,7 +35,6 @@ var kcTools = []kcTool{
 const (
 	kcAccountURL = "https://account.kaicorplabs.com/"
 	kcHomeURL    = "https://kaicorplabs.com/"
-	kcPrivacyURL = "https://kaicorplabs.com/privacy/"
 )
 
 // chromeCSS is shared by every page: colour tokens for light and dark, the
@@ -59,20 +58,25 @@ const chromeCSS = `:root{color-scheme:light dark;--line:#e5e7eb;--line-2:#d1d5db
 
 // writeFooter closes the page with the KaiCorp Labs credit and, when the
 // family chrome is on, the other tools with StatusDrop marked as current.
-func (h *Handler) writeFooter(b *strings.Builder) {
+func (h *Handler) writeFooter(b *strings.Builder, p preferences) {
+	t := messages[p.language]
+	home := kcHomeURL
+	if p.language != "en" {
+		home += p.language + "/"
+	}
 	b.WriteString(`<footer class="ftr"><div class="ftr-inner">` +
-		`<a href="` + kcHomeURL + `" class="ftr-by"><img src="/static/kaicorp-mark.png" alt="" width="18" height="18"><span>Built by <strong>KaiCorp Labs</strong></span></a>`)
+		`<a href="` + home + `" class="ftr-by"><img src="/static/kaicorp-mark.png" alt="" width="18" height="18"><span>` + t["by"] + ` <strong>KaiCorp Labs</strong></span></a>`)
 	if h.cfg.FooterLinks {
-		b.WriteString(`<nav class="ftr-nav" aria-label="KaiCorp Labs services">`)
+		b.WriteString(`<nav class="ftr-nav" aria-label="` + t["family"] + `">`)
 		for _, t := range kcTools {
 			if t.url == "" {
 				b.WriteString(`<span class="ftr-current" aria-current="page">` + t.name + `</span>`)
 				continue
 			}
-			b.WriteString(`<a href="` + t.url + `">` + t.name + `</a>`)
+			b.WriteString(`<a href="` + p.path(t.url) + `">` + t.name + `</a>`)
 		}
 		b.WriteString(`<span class="ftr-sep" aria-hidden="true">·</span>` +
-			`<a href="` + kcAccountURL + `">Account</a><a href="` + kcPrivacyURL + `">Privacy</a></nav>`)
+			`<a href="` + kcAccountURL + `">` + t["accountLink"] + `</a><a href="` + home + `privacy/">` + t["privacy"] + `</a></nav>`)
 	}
 	b.WriteString(`</div></footer>`)
 }

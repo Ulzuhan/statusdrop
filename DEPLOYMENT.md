@@ -1,6 +1,9 @@
 # Deploying StatusDrop
 
-One container: the Go binary with its prober, and SQLite on a volume.
+One container runs the Go binary with its embedded interface and prober.
+SQLite persists on a volume. The Docker build compiles the React interface in
+a separate Node.js stage. When building from source outside Docker, use
+`make build` to include the interactive dashboard.
 
 ```
 internet ──▶ reverse proxy (TLS) ──▶ 127.0.0.1:3468 ──▶ statusdrop ──▶ /data/statusdrop.db

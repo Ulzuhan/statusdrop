@@ -7,11 +7,12 @@
 | `GET`, `HEAD` | `/healthz` | no | `200 {"status":"ok"}` (`HEAD`: 200, empty body) |
 | `GET`, `HEAD` | `/robots.txt` | no, cached 24 h | `200 text/plain; charset=utf-8`: allows `/`, disallows `/admin/`, `/auth/`, `/api/auth/` |
 | `GET`, `HEAD` | `/static/kaicorp-mark.png` | no, cached 24 h | the KaiCorp Labs mark, embedded in the binary |
-| `GET`, `HEAD` | `/` | no, no-store | public HTML page in English, no JavaScript: only monitors with `public = 1` and their open incidents. Refreshes every 60 s, marks an open incident in `<title>` and the SVG favicon (`🔴`/`🟢`), WCAG 2.1 AA, native dark mode. `/?sso=1` redirects `302` to `/admin` |
+| `GET`, `HEAD` | `/static/ui/site.css`, `/static/ui/app.js` | no | Embedded styles and React module. The script is omitted for Go-only builds without a bundle. |
+| `GET`, `HEAD` | `/` | no, no-store | HTML for public monitors and their open incidents. Updates every 60 s while visible. Favicon is red for an incident, green for full operational coverage, neutral otherwise. `/?sso=1` redirects `302` to `/admin`. |
 | `GET`, `HEAD`, `OPTIONS` | `/api/status.json` | no, cached 15 s, CORS `*`, CORP cross-origin | `{"monitors":[{"id","name","kind","active","up","status","up_24h","down_24h","uptime_pct_24h","latency_p95_24h","incident"}],"incidents":[...]}`, only `public = 1` |
 | `GET`, `HEAD`, `OPTIONS` | `/api/monitors/{id}/uptime?days=90` | no, CORS `*`, CORP cross-origin | series for a badge; `404` if the monitor does not exist or has `public = 0` |
 | `GET`, `HEAD`, `OPTIONS` | `/badge/{id}.svg` | no, cached 60 s, CORS `*`, CORP cross-origin | `up 99.9%` (`?days=1-90`, default 30, with `<title>`); `404` if the monitor does not exist or has `public = 0` |
-| `GET`, `POST` | `/admin`, `/admin/ui/*` | session + administrator + CSRF | HTML panel in English, no JavaScript: `?visibility=public\|internal` filter, visibility column (Public/Internal), last check, monitor editing, open and recently closed incidents, sign-out. Without a session, a browser (`Accept: text/html`) gets `303` to `/auth/login`, anything else `401`; a user who is not an administrator gets `403` |
+| `GET`, `POST` | `/admin`, `/admin/ui/*` | session + administrator + CSRF | HTML panel with native forms and React dialogs, `?visibility=public\|internal` filter, visibility column (Public/Internal), last check, monitor editing, open and recently closed incidents, sign-out. Without a session, a browser (`Accept: text/html`) gets `303` to `/auth/login`, anything else `401`; a user who is not an administrator gets `403` |
 | `CRUD` | `/admin/monitors`, `/admin/monitors/{id}/checks`, `/admin/incidents` | session + administrator + CSRF | JSON API for monitors (`public` 0\|1, `0` when omitted), check history (`?limit=1-200`) and incidents, behind `http.CrossOriginProtection`. Mutations require `Content-Type: application/json` (`415`) and strict decoding (`400`) |
 | `GET` | `/auth/login`, `/auth/callback` | rate limited per IP (`429`, `Retry-After: 60`) | Authorization Code with mandatory PKCE S256, `client_secret_post`, `ES256`/`RS256`, state cookie sealed with AES-256-GCM. The callback lands on `/admin` |
 | `GET` | `/auth/me` | — | the current session, if any |
@@ -25,6 +26,16 @@ With OIDC configured, `form-action` also allows the issuer's origin
 (`scheme://host`): an `/admin` form posted after the session ended is
 redirected through `/auth/login` to the provider, and browsers check
 `form-action` on every hop.
+
+## Display preferences
+
+The public board and administration panel accept `lang=en`, `es`, `fr` or
+`de` and `kc_theme=system`, `light` or `dark`. Defaults are English and the
+system theme. The public snapshot omits targets and private monitors.
+With JavaScript disabled the browser refreshes the public HTML every minute.
+The interactive board uses the same public API for its 7, 30 and 90 day
+histories. Percentages divide successful checks by all recorded checks.
+An unmeasured interval has no percentage. Days use UTC.
 
 ## Sessions and administrators
 

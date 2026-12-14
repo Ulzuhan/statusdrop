@@ -1,3 +1,11 @@
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS ui
+WORKDIR /src/web
+COPY web/package*.json ./
+RUN npm ci --no-fund --no-audit
+COPY web ./
+COPY internal/handlers/assets/messages.json /src/internal/handlers/assets/messages.json
+RUN npm run build
+
 # ==============================================================================
 # Build Stage
 # ==============================================================================
@@ -10,6 +18,7 @@ RUN go mod download
 
 COPY cmd ./cmd
 COPY internal ./internal
+COPY --from=ui /src/internal/handlers/assets/ui/app.js ./internal/handlers/assets/ui/app.js
 
 ARG TARGETARCH
 # The release in VERSION; the image action passes it, a local build says "dev".

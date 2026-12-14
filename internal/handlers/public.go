@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
@@ -50,172 +49,23 @@ func (h *Handler) cachedUptime24h(now int64) (map[string]database.UptimeStats, e
 	return stats, nil
 }
 
-func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
-	// ?sso=1 is how the other KaiCorp tools open this one for a signed-in
-	// user. The only signed-in screen here is /admin, which signs in first
-	// when there is no session.
-	if r.URL.Query().Get("sso") == "1" {
-		http.Redirect(w, r, "/admin", http.StatusFound)
-		return
-	}
-
+// publicSnapshot is shared by the initial document and the public polling API.
+func (h *Handler) publicSnapshot(now int64) ([]monitorStatus, []*database.Incident, error) {
 	monitors, err := database.ListPublicMonitors(h.db)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "could not list monitors")
-		return
+		return nil, nil, fmt.Errorf("could not list monitors")
 	}
 	open, err := database.ListPublicOpenIncidents(h.db)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "could not list incidents")
-		return
-	}
-	hasOpenIncident := make(map[string]bool, len(open))
-	monByID := make(map[string]*database.Monitor, len(monitors))
-	for _, m := range monitors {
-		monByID[m.ID] = m
-	}
-	for _, inc := range open {
-		hasOpenIncident[inc.MonitorID] = true
-	}
-
-	now := time.Now().Unix()
-	pageTitle := html.EscapeString(h.cfg.Title)
-	favIcon := "🟢"
-	if len(open) > 0 {
-		pageTitle = "🔴 Active incident — " + pageTitle
-		favIcon = "🔴"
-	}
-	favIconURL := fmt.Sprintf("data:image/svg+xml;charset=utf-8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>%s</text></svg>", favIcon)
-
-	var b strings.Builder
-	prefs := navigationPreferences(r)
-	b.WriteString(`<!doctype html><html lang="en" data-theme="` + prefs.mode + `"><head><meta charset="utf-8">` +
-		`<meta name="viewport" content="width=device-width,initial-scale=1">` +
-		`<meta name="color-scheme" content="light dark">` +
-		`<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">` +
-		`<meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">` +
-		`<meta name="description" content="Real-time status and availability of services">` +
-		`<meta http-equiv="refresh" content="60">` +
-		`<title>` + pageTitle + `</title>` +
-		`<link rel="icon" href="` + favIconURL + `">` +
-		`<link rel="stylesheet" href="/static/kc/nav.css"><style>` + prefs.themeCSS(chromeCSS+
-		`body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;color:var(--text);background:#fff;line-height:1.5}`+
-		`table{width:100%;border-collapse:collapse;margin-top:1rem;font-variant-numeric:tabular-nums}`+
-		`.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}`+
-		`.table-wrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}`+
-		`th,td{text-align:left;padding:0.6rem 0.75rem;border-bottom:1px solid var(--line)}`+
-		`thead th{font-size:0.85rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-2)}`+
-		`tbody th{font-weight:600;color:inherit;text-align:left}`+
-		`.incidents{background:#fff5f5;border:1px solid #fed7d7;border-radius:6px;padding:1rem 1.25rem;margin-bottom:1.5rem}`+
-		`.incidents h2{font-size:1.1rem;color:#c53030;margin:0 0 0.5rem 0}`+
-		`.incidents ul{margin:0;padding-left:1.25rem}`+
-		`@media(prefers-color-scheme:dark){`+
-		`body{background:#121212}`+
-		`.incidents{background:#2d1515;border-color:#6b2121}`+
-		`.incidents h2{color:#f87171}`+
-		`}`+
-		`.board{max-width:860px}`) + `</style></head><body>`)
-	h.writeHeader(&b, prefs, hasSessionCookie(r), `<a class="admin" href="/admin" aria-label="`+prefs.text["admin"]+`"><svg aria-hidden="true" class="kn-icon"><use href="/static/kc/icons-v1.svg#user"></use></svg><span>`+prefs.text["admin"]+`</span></a>`)
-	b.WriteString(`<div class="board"><main><h1 class="brand">` + html.EscapeString(h.cfg.Title) + `</h1>`)
-	if len(open) > 0 {
-		b.WriteString(`<div class="incidents" role="region" aria-label="Active incidents"><h2>Active incidents</h2><ul>`)
-		for _, inc := range open {
-			srvName := inc.MonitorID
-			if m := monByID[inc.MonitorID]; m != nil {
-				srvName = m.Name
-			}
-			sinceTime := time.Unix(inc.OpenedAt, 0).UTC()
-			sinceStr := sinceTime.Format("2006-01-02 15:04 UTC")
-			sinceISO := sinceTime.Format(time.RFC3339)
-			var latestNote string
-			var updates []database.IncidentUpdate
-			if err := json.Unmarshal([]byte(inc.Updates), &updates); err == nil && len(updates) > 0 {
-				latest := updates[len(updates)-1]
-				noteTime := time.Unix(latest.TS, 0).UTC().Format("15:04 UTC")
-				noteISO := time.Unix(latest.TS, 0).UTC().Format(time.RFC3339)
-				latestNote = fmt.Sprintf(` — [<time datetime="%s">%s</time>] %s`, noteISO, noteTime, html.EscapeString(latest.Message))
-			}
-			fmt.Fprintf(&b, `<li><strong>%s:</strong> %s (opened <time datetime="%s">%s</time>)%s</li>`,
-				html.EscapeString(srvName), html.EscapeString(inc.Title), sinceISO, sinceStr, latestNote)
-		}
-		b.WriteString(`</ul></div>`)
-	}
-	if len(monitors) == 0 {
-		b.WriteString(`<p>No monitors yet.</p>`)
-	} else {
-		uptimeByMon, err := h.cachedUptime24h(now)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal", "could not read checks")
-			return
-		}
-		b.WriteString(`<div class="table-wrap" role="region" aria-label="Monitored services" tabindex="0"><table><thead><tr><th scope="col">Service</th><th scope="col">Status</th><th scope="col">Uptime 24h</th><th scope="col">p95</th></tr></thead><tbody>`)
-		for _, m := range monitors {
-			stats, ok := uptimeByMon[m.ID]
-			up, down, p95 := 0, 0, -1
-			if ok {
-				up, down, p95 = stats.Up, stats.Down, stats.P95
-			}
-			pct := database.Pct(up, down)
-			state, dot := "no data", "⚪"
-			if hasOpenIncident[m.ID] {
-				state, dot = "incident", "🔴"
-			} else if pct != nil {
-				state, dot = "operational", "🟢"
-			}
-			if m.Active != 1 {
-				state, dot = "paused", "⏸️"
-			}
-			pctStr := "—"
-			if pct != nil {
-				pctStr = fmt.Sprintf("%.2f%%", *pct)
-			}
-			p95Str := "—"
-			if p95 >= 0 {
-				p95Str = fmt.Sprintf("%d ms", p95)
-			}
-			fmt.Fprintf(&b, `<tr><th scope="row">%s</th><td><span aria-hidden="true">%s</span> %s</td><td>%s</td><td>%s</td></tr>`,
-				html.EscapeString(m.Name), dot, html.EscapeString(state), pctStr, p95Str)
-		}
-		b.WriteString(`</tbody></table></div>`)
-	}
-	b.WriteString(`<p class="page-links"><a href="/api/status.json">Status API</a>`)
-	if isAllowedURL(h.cfg.AccountURL) {
-		fmt.Fprintf(&b, `<a href="%s" rel="noopener noreferrer">Account</a>`, html.EscapeString(h.cfg.AccountURL))
-	}
-	if isAllowedURL(h.cfg.EnrollURL) {
-		fmt.Fprintf(&b, `<a href="%s" rel="noopener noreferrer">Sign up</a>`, html.EscapeString(h.cfg.EnrollURL))
-	}
-	b.WriteString(`</p></main>`)
-	h.writeFooter(&b)
-	b.WriteString(`</div></body></html>`)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write([]byte(b.String()))
-	}
-}
-
-func (h *Handler) statusJSON(w http.ResponseWriter, r *http.Request) {
-	monitors, err := database.ListPublicMonitors(h.db)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "could not list monitors")
-		return
-	}
-	open, err := database.ListPublicOpenIncidents(h.db)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "could not list incidents")
-		return
+		return nil, nil, fmt.Errorf("could not list incidents")
 	}
 	byMonitor := map[string]*database.Incident{}
 	for _, inc := range open {
 		byMonitor[inc.MonitorID] = inc
 	}
-	now := time.Now().Unix()
 	uptimeByMon, err := h.cachedUptime24h(now)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "could not read checks")
-		return
+		return nil, nil, fmt.Errorf("could not read checks")
 	}
 	out := make([]monitorStatus, 0, len(monitors))
 	for _, m := range monitors {
@@ -250,6 +100,14 @@ func (h *Handler) statusJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	if open == nil {
 		open = []*database.Incident{}
+	}
+	return out, open, nil
+}
+func (h *Handler) statusJSON(w http.ResponseWriter, r *http.Request) {
+	out, open, err := h.publicSnapshot(time.Now().Unix())
+	if err != nil {
+		writeError(w, 500, "internal", err.Error())
+		return
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")

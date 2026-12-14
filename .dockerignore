@@ -1,6 +1,10 @@
 node_modules
 .git
+.github
 bin
 data
 *.db*
 .env
+
+web/node_modules
+internal/handlers/assets/ui/app.js
