@@ -1,0 +1,26 @@
+{
+  "en": {
+    "admin": "Administration",
+    "account": "My account",
+    "tools": "My tools",
+    "logout": "Sign out"
+  },
+  "es": {
+    "admin": "Administración",
+    "account": "Mi cuenta",
+    "tools": "Mis herramientas",
+    "logout": "Salir"
+  },
+  "fr": {
+    "admin": "Administration",
+    "account": "Mon compte",
+    "tools": "Mes outils",
+    "logout": "Déconnexion"
+  },
+  "de": {
+    "admin": "Verwaltung",
+    "account": "Mein Konto",
+    "tools": "Meine Tools",
+    "logout": "Abmelden"
+  }
+}

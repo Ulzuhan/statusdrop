@@ -88,7 +88,8 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 	favIconURL := fmt.Sprintf("data:image/svg+xml;charset=utf-8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>%s</text></svg>", favIcon)
 
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+	prefs := navigationPreferences(r)
+	b.WriteString(`<!doctype html><html lang="en" data-theme="` + prefs.mode + `"><head><meta charset="utf-8">` +
 		`<meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<meta name="color-scheme" content="light dark">` +
 		`<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">` +
@@ -97,25 +98,25 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 		`<meta http-equiv="refresh" content="60">` +
 		`<title>` + pageTitle + `</title>` +
 		`<link rel="icon" href="` + favIconURL + `">` +
-		`<style>` + chromeCSS +
-		`body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:var(--text);background:#fff;line-height:1.5}` +
-		`table{width:100%;border-collapse:collapse;margin-top:1rem;font-variant-numeric:tabular-nums}` +
-		`.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}` +
-		`.table-wrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}` +
-		`th,td{text-align:left;padding:0.6rem 0.75rem;border-bottom:1px solid var(--line)}` +
-		`thead th{font-size:0.85rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-2)}` +
-		`tbody th{font-weight:600;color:inherit;text-align:left}` +
-		`.incidents{background:#fff5f5;border:1px solid #fed7d7;border-radius:6px;padding:1rem 1.25rem;margin-bottom:1.5rem}` +
-		`.incidents h2{font-size:1.1rem;color:#c53030;margin:0 0 0.5rem 0}` +
-		`.incidents ul{margin:0;padding-left:1.25rem}` +
-		`@media(prefers-color-scheme:dark){` +
-		`body{background:#121212}` +
-		`.incidents{background:#2d1515;border-color:#6b2121}` +
-		`.incidents h2{color:#f87171}` +
-		`}` +
-		`</style></head><body>`)
-	h.writeHeader(&b, hasSessionCookie(r), `<h1 class="brand">`+html.EscapeString(h.cfg.Title)+`</h1>`, `<a href="/admin">Admin</a>`)
-	b.WriteString(`<main>`)
+		`<link rel="stylesheet" href="/static/kc/nav.css"><style>` + prefs.themeCSS(chromeCSS+
+		`body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;color:var(--text);background:#fff;line-height:1.5}`+
+		`table{width:100%;border-collapse:collapse;margin-top:1rem;font-variant-numeric:tabular-nums}`+
+		`.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}`+
+		`.table-wrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}`+
+		`th,td{text-align:left;padding:0.6rem 0.75rem;border-bottom:1px solid var(--line)}`+
+		`thead th{font-size:0.85rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-2)}`+
+		`tbody th{font-weight:600;color:inherit;text-align:left}`+
+		`.incidents{background:#fff5f5;border:1px solid #fed7d7;border-radius:6px;padding:1rem 1.25rem;margin-bottom:1.5rem}`+
+		`.incidents h2{font-size:1.1rem;color:#c53030;margin:0 0 0.5rem 0}`+
+		`.incidents ul{margin:0;padding-left:1.25rem}`+
+		`@media(prefers-color-scheme:dark){`+
+		`body{background:#121212}`+
+		`.incidents{background:#2d1515;border-color:#6b2121}`+
+		`.incidents h2{color:#f87171}`+
+		`}`+
+		`.board{max-width:860px}`) + `</style></head><body>`)
+	h.writeHeader(&b, prefs, hasSessionCookie(r), `<a class="admin" href="/admin" aria-label="`+prefs.text["admin"]+`"><svg aria-hidden="true" class="kn-icon"><use href="/static/kc/icons-v1.svg#user"></use></svg><span>`+prefs.text["admin"]+`</span></a>`)
+	b.WriteString(`<div class="board"><main><h1 class="brand">` + html.EscapeString(h.cfg.Title) + `</h1>`)
 	if len(open) > 0 {
 		b.WriteString(`<div class="incidents" role="region" aria-label="Active incidents"><h2>Active incidents</h2><ul>`)
 		for _, inc := range open {
@@ -186,7 +187,7 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(`</p></main>`)
 	h.writeFooter(&b)
-	b.WriteString(`</body></html>`)
+	b.WriteString(`</div></body></html>`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	w.WriteHeader(http.StatusOK)

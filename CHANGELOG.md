@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.6.2 — Shared navigation (2026-12-14)
+
+- Serve the four-language KaiCorp header with native controls. Public status
+  and navigation remain usable without JavaScript.
+
 ## v0.6.1 — Sign-in After an Expired Session (2026-12-10)
 
 No change to the schema (`statusdrop-sqlite-v1`), the API, sessions or the configuration: 0.6.1 replaces 0.6.0 in place.
