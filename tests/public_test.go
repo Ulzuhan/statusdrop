@@ -700,7 +700,7 @@ func TestParseDaysQueryBounds(t *testing.T) {
 func TestIndexHTMLDynamicFaviconAndTableA11y(t *testing.T) {
 	r, _, db := testRouterDev(t)
 
-	// Clean state: green favicon, no incidents
+	// An empty board is unknown, not healthy.
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -710,8 +710,8 @@ func TestIndexHTMLDynamicFaviconAndTableA11y(t *testing.T) {
 	body := rec.Body.String()
 	greenFav := "font-size='90'>🟢</text></svg>"
 	redFav := "font-size='90'>🔴</text></svg>"
-	if !strings.Contains(body, greenFav) {
-		t.Fatalf("expected operational green favicon in / head: %s", body)
+	if !strings.Contains(body, "⚪</text></svg>") || strings.Contains(body, greenFav) {
+		t.Fatalf("expected neutral favicon without data")
 	}
 	if !strings.Contains(body, "data:image/svg+xml;charset=utf-8") {
 		t.Fatalf("expected explicit charset=utf-8 in favicon SVG data-URI: %s", body)
@@ -778,7 +778,10 @@ func TestIndexHTMLDynamicFaviconAndTableA11y(t *testing.T) {
 		t.Fatalf("unexpected green favicon during active incident: %s", body)
 	}
 
-	// Close incident -> returns to green favicon
+	// A successful check and no open incident restore the green icon.
+	if err := database.RecordCheck(db, m.ID, time.Now().Unix(), true, 15, 200, ""); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := database.CloseIncident(db, inc.ID, time.Now().Unix()); err != nil {
 		t.Fatalf("close incident: %v", err)
 	}

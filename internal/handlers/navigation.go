@@ -55,7 +55,7 @@ func navigationPreferences(r *http.Request) preferences {
 	return preferences{lang, mode, filter, captions[lang]}
 }
 
-// Keep the public board script-free. Only fixed presentation options can
+// Only fixed presentation options can
 // reach a link, never arbitrary fields from the incoming request.
 func (p preferences) query(lang, mode string) string {
 	q := url.Values{"lang": {lang}, "kc_theme": {mode}}
@@ -109,5 +109,6 @@ func (h *Handler) writeHeader(b *strings.Builder, p preferences, sso bool, actio
 		}
 		slots = append(slots, "@@mode-"+mode+"@@", p.query(p.language, mode), "@@current-"+mode+"@@", current)
 	}
+	after = strings.Replace(after, `href="/" class="kn-brand"`, `href="`+p.path("/")+`" class="kn-brand"`, 1)
 	b.WriteString(strings.NewReplacer(slots...).Replace(before + switcher + after))
 }

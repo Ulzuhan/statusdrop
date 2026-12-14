@@ -22,3 +22,6 @@ data/
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+/web/node_modules/
+/internal/handlers/assets/ui/app.js
