@@ -1,4 +1,4 @@
-# Contracts — StatusDrop v0.6.2
+# Contracts — StatusDrop v0.7.0
 
 ## Routes
 
