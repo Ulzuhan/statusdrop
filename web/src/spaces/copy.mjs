@@ -136,6 +136,7 @@ teamDesc|Los miembros pueden consultar la página privada. Solo el titular admin
 inviteTitle|Invitar al equipo|Invite a member|Inviter un membre|Mitglied einladen
 revoke|Retirar invitación|Revoke invitation|Annuler l’invitation|Einladung zurückziehen
 access|Acceso|Access|Accès|Zugriff
+systemStatus|Estado del sistema|System status|État du système|Systemstatus
 powered|Con tecnología de|Powered by|Propulsé par|Bereitgestellt von
 help|Detalle del servicio|Service details|Détail du service|Dienstdetails
 noData|Sin datos|No data|Sans données|Keine Daten

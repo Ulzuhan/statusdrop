@@ -78,6 +78,7 @@ func TestFamilySwitcherListsEveryToolWithStatusDropCurrent(t *testing.T) {
 		`<a href="https://status.kaicorplabs.com/app" class="kc-switcher-link" aria-current="page">`,
 		`<a href="/"><svg`,
 		`</svg>System status</a>`,
+		`href="/" class="kn-brand"`,
 		`<div class="kn-foot"><a href="https://kaicorplabs.com/">`,
 		`<a href="https://account.kaicorplabs.com/">`,
 	} {
