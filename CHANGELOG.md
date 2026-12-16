@@ -2,6 +2,7 @@
 
 ## v0.7.1 — Deployment windows (2026-12-16)
 
+- Build and test the binary with Go 1.27.5.
 - Operators can exclude failed public checks during a deployment for a specific
   monitor. Each window lasts at most 90 seconds. Successful checks, other
   services and existing incidents keep their normal behaviour.
