@@ -811,7 +811,7 @@ function Reader() {
         <footer>
           <span>
             {t.powered}{' '}
-            <a href={'/' + prefs}>
+            <a href={'/app' + prefs}>
               <Logo />
             </a>
           </span>
@@ -1508,7 +1508,7 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
       <div className="sideEnd">
         <a className="nav" href={'/' + prefs}>
           <Activity />
-          StatusDrop
+          {t.systemStatus}
           <ArrowUpRight className="endIcon" />
         </a>
       </div>
