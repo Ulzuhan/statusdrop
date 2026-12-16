@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.8.0 — OIDC workspaces (2026-12-16)
+
+- Approved users can monitor HTTPS services in isolated workspaces and share
+  public boards or invitation-only team views. Invitations require a verified
+  address. The installation administrator retains a separate role.
+- The dashboard and reader interfaces support English, Spanish, French and German.
+- Workspaces are opt-in. The original status board, checks, incidents, rollups
+  and deployment exclusions stay in place. Back up the new sibling SQLite file
+  when enabled. See [workspaces](docs/workspaces.md) for activation and rollback.
+
 ## v0.7.1 — Deployment windows (2026-12-16)
 
 - Build and test the binary with Go 1.27.5.
