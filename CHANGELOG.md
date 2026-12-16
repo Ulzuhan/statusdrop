@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.10.0 — Public page editor (2026-12-16)
+
+- Customize the public page with a logo, colors, an illustrated cover and
+  an optional short link. Preview the page and subscriber emails on mobile
+  and desktop in English, Spanish, French or German.
+- Arrange services in groups, choose public labels and set the default
+  history period. Active incidents remain visible when past incidents are hidden.
+- Saving a design activates the new public view for that workspace. Existing
+  UUID links, private pages, subscriptions and monitoring records remain intact.
+  The companion SQLite database gains one table. See the
+  [editor guide](docs/workspaces.md#public-page-editor).
+
 ## v0.9.0 — Workspace alerts and email subscriptions (2026-12-16)
 
 - Configure outage and latency alerts, reminders, recovery thresholds and
