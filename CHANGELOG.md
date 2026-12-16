@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.7.1 — Deployment windows (2026-12-16)
+
+- Operators can exclude failed public checks during a deployment for a specific
+  monitor. Each window lasts at most 90 seconds. Successful checks, other
+  services and existing incidents keep their normal behaviour.
+- The optional file is local to the operator. The database and API are unchanged.
+
 ## v0.7.0 — Service history and monitor administration (2026-12-14)
 
 - Explore 7, 30 or 90 days of service availability and inspect individual

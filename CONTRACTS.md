@@ -1,4 +1,4 @@
-# Contracts — StatusDrop v0.7.0
+# Contracts — StatusDrop v0.7.1
 
 ## Routes
 
@@ -81,6 +81,11 @@ An unmeasured interval has no percentage. Days use UTC.
   visitors.
 
 ## Prober
+
+- An optional [deployment window](DEPLOYMENT.md#deployment-windows) excludes
+  a matching failed public probe from samples and incident streaks. It never
+  creates a successful sample, resets a streak or closes an incident. The
+  monitor stays active and the next check runs on its usual schedule.
 
 - `Start` dispatches probes asynchronously (`dispatchDue`), at most 32 at once,
   so slow monitors never stall the 1 s ticker; `inFlight` prevents a second

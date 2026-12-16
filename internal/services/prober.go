@@ -207,6 +207,7 @@ func ProbeTCPWithOptions(ctx context.Context, target string, timeout time.Durati
 }
 
 type Prober struct {
+	deploymentFile      string
 	db                  *database.DB
 	interval            time.Duration
 	timeout             time.Duration
@@ -515,6 +516,15 @@ waitRunDue:
 }
 
 func (p *Prober) recordOutcome(m *database.Monitor, res ProbeResult, now time.Time) {
+	if !res.OK && m.Public == 1 && p.deploymentFailure(m.ID, now) {
+		// Keep the existing streak and incident. This is neither success nor failure.
+		p.mu.Lock()
+		delete(p.inFlight, m.ID)
+		p.lastRun[m.ID] = now
+		p.mu.Unlock()
+		log.Printf("[PROBER] Monitor %s: excluded failed probe during scheduled deployment", m.ID)
+		return
+	}
 	if err := database.RecordCheck(p.db, m.ID, now.Unix(), res.OK, res.LatencyMS, res.Code, res.Err); err != nil {
 		if isForeignKeyError(err) {
 			log.Printf("[PROBER] Monitor %s was deleted while probe was in-flight; ignoring check: %v", m.ID, err)

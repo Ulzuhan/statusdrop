@@ -53,6 +53,25 @@ unspecified, `0.0.0.0/8`, CGNAT `100.64.0.0/10`, `192.0.0.0/24`,
 - `STATUSDROP_WEBHOOK_ALLOW_PRIVATE=true` does the same for the webhook,
   separately. Opening one never opens the other.
 
+## Deployment windows
+
+To exclude a short planned interruption, atomically replace a file named
+`<STATUSDROP_DB_PATH>.deployments.json` beside the database. Use a regular
+file up to 64 KiB, readable by the application. Map public monitor IDs to
+Unix seconds in UTC. The start is inclusive and the end exclusive.
+
+```json
+{"8fe171ef-fffb-4908-9271-9a5ed0721acd":{"start":1800000000,"end":1800000090}}
+```
+
+Publish the window at cutover. Shorten it to the actual end on success or
+rollback and keep it available for in-flight probes. A window over 90 seconds
+is invalid. With a file present, a fast failed public probe waits up to two
+seconds for the deployment signal before recording the result. Missing or
+invalid data keeps the failure. Only failed probes overlapping a valid window
+for that monitor are excluded from statistics and incident counters. A
+successful probe still counts. Removing the file disables this feature.
+
 ## Behind a reverse proxy
 
 Set `STATUSDROP_TRUSTED_PROXIES` to the proxy's IP or CIDR (for example
