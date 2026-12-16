@@ -378,7 +378,7 @@ function Period({ value, set }) {
   )
 }
 function Options() {
-  const { d, set, t, errors, period, domain, simulate, taken } = usePage()
+  const { d, set, t, errors, period, domains, domainOffer, taken } = usePage()
   return (
     <div className="fields">
       <div className="field">
@@ -396,15 +396,13 @@ function Options() {
         />
         {errors.slug && <small className="error">{t(d.slug === taken ? 'taken' : 'badSlug')}</small>}
       </div>
-      <div className="field">
-        <Toggle label={t('domain')} v={domain} flip={simulate} />
-        {domain && (
-          <div className="hint">
-            <strong>status.{d.slug || 'studio'}.example</strong>
-            <p>{t('domainHint')}</p>
-          </div>
-        )}
-      </div>
+      {domains && (
+        <div className="field">
+          <a href={domains} target="_blank" rel="noopener" className="secondary">
+            {t(domainOffer ? 'requestDomain' : 'domain')} ↗
+          </a>
+        </div>
+      )}
       <div className="field">
         <label>{t('period')}</label>
         <Period
@@ -1090,7 +1088,6 @@ function Stage() {
     focus,
     toggleFocus,
     live,
-    domain,
     editLink,
     copy,
     openLocal,
@@ -1099,8 +1096,8 @@ function Stage() {
   useLayoutEffect(() => {
     scroller.current?.scrollTo(0, 0)
   }, [d.id, view, device, focus])
-  const link = domain
-    ? 'status.' + (d.slug || 'studio') + '.example'
+  const link = document.querySelector('#app')?.dataset.domainSpace
+    ? location.host
     : location.host + '/s/' + (d.slug || d.id)
   return (
     <main className={'stage ' + (device === 'phone' && !live ? 'phone ' : '') + (live ? 'live' : '')}>
@@ -1173,7 +1170,7 @@ const strings = (lang, base) => {
   const tr = translator(lang)
   return (k) => (tr(k) === k ? base[k] || k : tr(k))
 }
-const pathFor = (d) => '/s/' + (d.slug || d.id)
+const pathFor = (d) => (document.querySelector('#app')?.dataset.domainSpace ? '' : '/s/' + (d.slug || d.id))
 function Top() {
   const {
     t,
@@ -1389,8 +1386,7 @@ export function PageEditor({ b, base, lang, api, spaces, changeSpace, refresh, t
   const [modal, setModal] = useState(''),
     [custom, period] = useState(null),
     [busy, lock] = useState(false)
-  const [domain, simulate] = useState(false),
-    [taken, deny] = useState('')
+  const [taken, deny] = useState('')
   const pending = useRef(null),
     inFlight = useRef(false)
   const errors = {
@@ -1548,8 +1544,10 @@ export function PageEditor({ b, base, lang, api, spaces, changeSpace, refresh, t
     toggleFocus: () => fullscreen(!focus),
     mobile,
     see,
-    domain,
-    simulate,
+    domainOffer: !!b.settings.domainContact,
+    domains: b.settings.domainHost || b.settings.domainContact
+      ? '/app?view=domain&space=' + b.id + '&lang=' + lang + '&kc_theme=' + theme
+      : '',
     modal,
     companies: spaces,
     days: custom || d.days,
@@ -1603,7 +1601,6 @@ export function PageEditor({ b, base, lang, api, spaces, changeSpace, refresh, t
                   if (modal === 'reset') {
                     put({ ...p, v: p.saved, past: [], next: [] })
                     period(null)
-                    simulate(false)
                     deny('')
                   }
                   close()

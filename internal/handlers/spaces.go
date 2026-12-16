@@ -44,7 +44,7 @@ func workspaceEntry(path string, q url.Values) string {
 		v.Set("space", id.String())
 	}
 	switch q.Get("view") {
-	case "alertas", "correos", "editor":
+	case "alertas", "correos", "editor", "domain":
 		v.Set("view", q.Get("view"))
 	}
 	u.RawQuery = v.Encode()
@@ -66,6 +66,10 @@ func (h *Handler) mountSpaces(r chi.Router, csrf *http.CrossOriginProtection) {
 		r.Post("/", h.workspaceList)
 		r.Get("/{id}", h.workspaceBoard)
 		r.Get("/{id}/preview", h.mailPreview)
+		if h.domains != nil || h.cfg.DomainContact != "" {
+			r.Get("/{id}/domain", h.workspaceDomain)
+			r.With(RateLimitMiddleware(NewIPRateLimiterWithConfig(0.4, 15, 10000, h.cfg.TrustedProxies))).Post("/{id}/domain", h.workspaceDomain)
+		}
 		r.Post("/{id}/{action}", h.workspaceChange)
 	})
 	r.With(apiLimit).Get("/api/boards/{audience}/{id}", h.workspaceBoard)
@@ -83,6 +87,9 @@ func (h *Handler) workspaceShell(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	h.renderSpace(w, p, app, "")
+}
+func (h *Handler) renderSpace(w http.ResponseWriter, p preferences, app bool, space string) {
 	var b strings.Builder
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -90,7 +97,7 @@ func (h *Handler) workspaceShell(w http.ResponseWriter, r *http.Request) {
 	if app {
 		h.writeHeader(&b, p, true, `<span id="profile"></span>`)
 	}
-	fmt.Fprintf(&b, `<div id="app" data-account="%s"><noscript>%s</noscript></div></body></html>`, html.EscapeString(h.cfg.AccountURL), map[string]string{"es": "Activa JavaScript para ver el panel.", "en": "Enable JavaScript to view the dashboard.", "fr": "Activez JavaScript pour afficher le tableau de bord.", "de": "Zum Anzeigen JavaScript aktivieren."}[p.language])
+	fmt.Fprintf(&b, `<div id="app" data-domain-space="%s" data-account="%s"><noscript>%s</noscript></div></body></html>`, html.EscapeString(space), html.EscapeString(h.cfg.AccountURL), map[string]string{"es": "Activa JavaScript para ver el panel.", "en": "Enable JavaScript to view the dashboard.", "fr": "Activez JavaScript pour afficher le tableau de bord.", "de": "Zum Anzeigen JavaScript aktivieren."}[p.language])
 	_, _ = io.WriteString(w, b.String())
 }
 
@@ -192,6 +199,14 @@ func (h *Handler) workspaceBoard(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		spaceError(w, err)
 		return
+	}
+	if audience == "owner" && b.Settings != nil {
+		if h.domains != nil {
+			b.Settings.DomainHost = h.domains.ApprovedHost(b.ID)
+		}
+		if b.Settings.DomainHost == "" {
+			b.Settings.DomainContact = h.cfg.DomainContact
+		}
 	}
 	writeJSON(w, 200, b)
 }

@@ -305,3 +305,30 @@ func TestProbesAndWebhookOpenPrivateRangesSeparately(t *testing.T) {
 		t.Fatalf("webhook on must leave probes closed: probes %t, webhook %t", cfg.AllowPrivateTargets, cfg.WebhookAllowPrivate)
 	}
 }
+
+func TestDomainAccess(t *testing.T) {
+	const id = "c218ef7b-bb0c-416c-8140-8954e8e84a2f"
+	for _, tt := range []struct {
+		email, grants string
+		valid         bool
+	}{
+		{"", "", true},
+		{"sales@example.org", "", true},
+		{"sales@example.org", id + "=Status.Example.org", true},
+		{"sales@example.org?bcc=someone@example.org", "", false},
+		{"sales@example.org,another@example.org", "", false},
+		{"", id + "=example.org", false},
+		{"", "*=status.example.org", false},
+		{"", id + "=status.example.org," + id + "=other.example.org", false},
+	} {
+		t.Setenv("STATUSDROP_DOMAIN_CONTACT", tt.email)
+		t.Setenv("STATUSDROP_DOMAIN_GRANTS", tt.grants)
+		var c Config
+		if err := c.loadDomainAccess(); (err == nil) != tt.valid {
+			t.Fatalf("%+v: %v", tt, err)
+		}
+		if tt.valid && (c.DomainContact != tt.email || (tt.grants == "" && len(c.DomainGrants) != 0) || (tt.grants != "" && c.DomainGrants[id] != "status.example.org")) {
+			t.Fatalf("unexpected settings for %+v", tt)
+		}
+	}
+}

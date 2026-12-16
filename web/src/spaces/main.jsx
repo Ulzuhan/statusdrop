@@ -1,3 +1,5 @@
+import { Domains } from './domains/panel.jsx'
+import { translator as domainText } from './domains/copy.js'
 import { PageEditor, PublicPage } from './design/editor.jsx'
 import { artwork } from './design/art.js'
 import { translator } from './design/copy.js'
@@ -242,7 +244,7 @@ const root = document.querySelector('#app'),
   t = dict[l]
 const entryURL = new URL(location.href)
 const entryView = entryURL.searchParams.get('view')
-if (location.pathname === '/app' && ['alertas', 'correos', 'editor'].includes(entryView)) {
+if (location.pathname === '/app' && ['alertas', 'correos', 'editor', 'domain'].includes(entryView)) {
   entryURL.hash = '/' + entryView
   entryURL.searchParams.delete('view')
   history.replaceState(null, '', entryURL)
@@ -252,7 +254,7 @@ const prefs = '?lang=' + l + '&kc_theme=' + theme
 document.querySelectorAll('.kn-languages a,.kn-theme a').forEach((a) =>
   a.addEventListener('click', () => {
     a.hash = location.hash
-    if (location.hash === '#/editor') {
+    if (['#/editor', '#/domain'].includes(location.hash)) {
       const id = new URL(location.href).searchParams.get('space')
       if (id) {
         const u = new URL(a.href)
@@ -672,7 +674,8 @@ function Share({ url, title = t.copy, close }) {
 
 function Reader() {
   const [stage, token = ''] = useHash()
-  const [, route, id] = location.pathname.split('/'),
+  const [, route, pathID] = location.pathname.split('/'),
+    id = root.dataset.domainSpace || pathID,
     team = route === 'team'
   const [override, range] = useState(0),
     [selected, expand] = useState(''),
@@ -908,7 +911,11 @@ function Reader() {
         {share && (
           <Share
             title={share === 'rss' ? t.feed : t.copy}
-            url={location.origin + location.pathname + (share === 'rss' ? '/feed.xml' : prefs)}
+            url={
+              location.origin +
+              (root.dataset.domainSpace ? '' : location.pathname) +
+              (share === 'rss' ? '/feed.xml' : prefs)
+            }
             close={() => open('')}
           />
         )}
@@ -1247,6 +1254,12 @@ function Pages({ b, edit }) {
                     {translator(l)('customize')}
                   </a>
                 )}
+                {!index && (b.settings.domainHost || b.settings.domainContact) && (
+                  <a className="secondary" href="#/domain">
+                    <Globe />
+                    {domainText(l)(b.settings.domainContact ? 'offerLink' : 'domain')}
+                  </a>
+                )}
                 {!!index && (
                   <button className="primary" onClick={() => edit('page', k)}>
                     <Pencil />
@@ -1435,7 +1448,7 @@ function Popup({ children, icon, label, kind, cls = 'icon' }) {
   )
 }
 const routeKey = () =>
-  [...nav, ['editor', 'pages', PanelTop], ['correos', 'inbox', Inbox]].find(
+  [...nav, ['domain', 'pages', Globe], ['editor', 'pages', PanelTop], ['correos', 'inbox', Inbox]].find(
     ([key]) => key === location.hash.split('/')[1],
   ) || nav[0]
 function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
@@ -1714,6 +1727,22 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
       {t.add}
     </button>
   )
+  if (route === 'domain' && (b.settings.domainHost || b.settings.domainContact))
+    return (
+      <>
+        {createPortal(profile, document.getElementById('profile'))}
+        <Domains
+          key={b.id}
+          b={b}
+          api={api}
+          base={t}
+          lang={l}
+          spaces={info.spaces.filter((s) => s.role === 'owner')}
+          changeSpace={changeSpace}
+          overall={overall}
+        />
+      </>
+    )
   if (route === 'editor')
     return (
       <>

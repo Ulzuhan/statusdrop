@@ -65,13 +65,15 @@ type Board struct {
 	Settings      *Settings `json:"settings,omitempty"`
 }
 type Settings struct {
-	Alerts      *Alerts  `json:"alerts,omitempty"`
-	Revision    int      `json:"revision"`
-	PublicTitle string   `json:"publicTitle"`
-	TeamTitle   string   `json:"teamTitle"`
-	Public      []string `json:"public"`
-	Team        []string `json:"team"`
-	Members     []Member `json:"members"`
+	DomainContact string   `json:"domainContact,omitempty"`
+	DomainHost    string   `json:"domainHost,omitempty"`
+	Alerts        *Alerts  `json:"alerts,omitempty"`
+	Revision      int      `json:"revision"`
+	PublicTitle   string   `json:"publicTitle"`
+	TeamTitle     string   `json:"teamTitle"`
+	Public        []string `json:"public"`
+	Team          []string `json:"team"`
+	Members       []Member `json:"members"`
 }
 type Service struct {
 	ID       string   `json:"id"`

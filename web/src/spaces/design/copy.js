@@ -4,7 +4,6 @@ customize|Personalizar|Customize|Personnaliser|Anpassen
 spaces|Mis espacios|My workspaces|Mes espaces|Meine Arbeitsbereiche
 personal|Personal|Personal|Personnel|Persönlich
 team|Equipo|Team|Équipe|Team
-domainHint|Vista ilustrativa. El enlace de StatusDrop sigue siendo la dirección pública. El dominio propio aún no se puede conectar.|Preview only. Your StatusDrop link remains the public address. Custom domains cannot be connected yet.|Aperçu uniquement. Le lien StatusDrop reste l’adresse publique. La connexion d’un domaine personnalisé sera disponible ultérieurement.|Nur Vorschau. Der StatusDrop-Link bleibt die öffentliche Adresse. Eigene Domains lassen sich noch nicht verbinden.
 saved|Página guardada|Page saved|Page enregistrée|Seite gespeichert
 reset|Descartar cambios|Discard changes|Annuler les modifications|Änderungen verwerfen
 resetAsk|Se recuperará la última versión guardada de esta página.|The last saved version of this page will be restored.|La dernière version enregistrée de cette page sera restaurée.|Die zuletzt gespeicherte Version dieser Seite wird wiederhergestellt.
@@ -61,7 +60,8 @@ link|Enlace público|Public link|Lien public|Öffentlicher Link
 taken|Este enlace ya está en uso. Prueba con otro.|This link is already taken. Try another one.|Ce lien est déjà utilisé. Choisissez-en un autre.|Dieser Link ist bereits vergeben. Wähle einen anderen.
 badSlug|Usa entre 3 y 48 letras minúsculas, números o guiones. El enlace debe ser único.|Use 3–48 lowercase letters, digits or hyphens. The link must be unique.|Utilisez 3 à 48 minuscules, chiffres ou tirets. Le lien doit être unique.|3–48 Kleinbuchstaben, Ziffern oder Bindestriche verwenden. Der Link muss eindeutig sein.
 badName|Escribe un nombre para la página.|Enter a page name.|Indiquez un nom de page.|Seitennamen eingeben.
-domain|Simular dominio propio|Preview custom domain|Simuler un domaine personnalisé|Eigene Domain simulieren
+requestDomain|Usar mi dominio · De pago|Use my domain · Paid|Utiliser mon domaine · Payant|Eigene Domain · Kostenpflichtig
+domain|Configurar dominio|Configure domain|Configurer le domaine|Domain einrichten
 period|Período inicial|Default period|Période par défaut|Standardzeitraum
 days|días|days|jours|Tage
 show|Mostrar|Show|Afficher|Anzeigen

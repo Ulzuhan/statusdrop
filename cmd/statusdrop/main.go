@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/Ulzuhan/statusdrop/internal/domains"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -94,7 +96,20 @@ func main() {
 		}
 		store.EnableMail(sender.EmailEnabled())
 	}
-	router := handlers.NewRouterWithSpaces(cfg, db, auth.NewAuthService(cfg, db), notifier, store)
+	var dm *domains.Manager
+	var public *http.Server
+	if addr := os.Getenv("STATUSDROP_DOMAIN_LISTEN"); addr != "" {
+		host, _, e := net.SplitHostPort(addr)
+		if e != nil || !net.ParseIP(host).IsLoopback() || store == nil {
+			log.Fatal("domain listener requires workspaces and a loopback address")
+		}
+		dm, err = domains.Open(store.ProbeDB().DB, cfg.DomainGrants)
+		if err != nil {
+			log.Fatal(err)
+		}
+		public = &http.Server{Addr: addr, Handler: handlers.NewPublicDomains(cfg, store, dm), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	}
+	router := handlers.NewRouterWithDomains(cfg, db, auth.NewAuthService(cfg, db), notifier, store, dm)
 
 	// In-process prober: one goroutine, single writer, stops with the server.
 	proberCtx, stopProber := context.WithCancel(context.Background())
@@ -108,6 +123,14 @@ func main() {
 	prober.SetNotifier(notifier)
 	prober.SetDeploymentFile(cfg.DBPath + ".deployments.json")
 	var workers sync.WaitGroup
+	if public != nil {
+		go func() {
+			if err := public.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Fatal(err)
+			}
+		}()
+		workers.Go(func() { dm.Run(proberCtx) })
+	}
 	workers.Go(func() { prober.Start(proberCtx) })
 	if store != nil {
 		// User input never inherits installation-only egress, webhooks or deployment overrides.
@@ -144,6 +167,9 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if public != nil {
+		_ = public.Shutdown(ctx)
+	}
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("[SHUTDOWN] Forced: %v", err)
 	}
