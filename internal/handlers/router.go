@@ -13,11 +13,13 @@ import (
 	"github.com/Ulzuhan/statusdrop/internal/auth"
 	"github.com/Ulzuhan/statusdrop/internal/config"
 	"github.com/Ulzuhan/statusdrop/internal/database"
+	"github.com/Ulzuhan/statusdrop/internal/domains"
 	"github.com/Ulzuhan/statusdrop/internal/services"
 	"github.com/Ulzuhan/statusdrop/internal/spaces"
 )
 
 type Handler struct {
+	domains  *domains.Manager
 	spaces   *spaces.Store
 	cfg      *config.Config
 	db       *database.DB
@@ -38,7 +40,10 @@ func NewRouterWithNotifier(cfg *config.Config, db *database.DB, authService *aut
 	return NewRouterWithSpaces(cfg, db, authService, notifier, nil)
 }
 func NewRouterWithSpaces(cfg *config.Config, db *database.DB, authService *auth.AuthService, notifier *services.WebhookNotifier, store *spaces.Store) http.Handler {
-	h := &Handler{cfg: cfg, db: db, auth: authService, notifier: notifier, spaces: store}
+	return NewRouterWithDomains(cfg, db, authService, notifier, store, nil)
+}
+func NewRouterWithDomains(cfg *config.Config, db *database.DB, authService *auth.AuthService, notifier *services.WebhookNotifier, store *spaces.Store, dm *domains.Manager) http.Handler {
+	h := &Handler{cfg: cfg, db: db, auth: authService, notifier: notifier, spaces: store, domains: dm}
 	ah := NewAuthHandler(cfg, authService)
 	r := chi.NewRouter()
 	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {

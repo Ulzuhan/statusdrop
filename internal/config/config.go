@@ -4,15 +4,21 @@ import (
 	"crypto/rand"
 	"errors"
 	"log"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/Ulzuhan/statusdrop/internal/domains"
+	"github.com/google/uuid"
 )
 
 type Config struct {
 	Workspaces          bool
+	DomainContact       string
+	DomainGrants        map[string]string
 	Title               string
 	Port                int
 	Host                string
@@ -43,6 +49,32 @@ type Config struct {
 	FailThreshold       int
 	OKThreshold         int
 	RetentionDays       int
+}
+
+// A quote address only advertises the service. Each technical activation
+// needs an explicit workspace and host, even if the listener is running.
+func (c *Config) loadDomainAccess() error {
+	contact := strings.TrimSpace(os.Getenv("STATUSDROP_DOMAIN_CONTACT"))
+	if contact != "" {
+		a, err := mail.ParseAddress(contact)
+		if err != nil || a.Address != contact || strings.ContainsAny(contact, "?#%&,;<>\\\"") {
+			return errors.New("STATUSDROP_DOMAIN_CONTACT requires one plain email address")
+		}
+	}
+	c.DomainContact = contact
+	c.DomainGrants = make(map[string]string)
+	for _, item := range strings.Split(os.Getenv("STATUSDROP_DOMAIN_GRANTS"), ",") {
+		if strings.TrimSpace(item) == "" {
+			continue
+		}
+		id, name, _ := strings.Cut(strings.TrimSpace(item), "=")
+		host, err := domains.Normalize(name)
+		if uuid.Validate(id) != nil || err != nil || c.DomainGrants[id] != "" {
+			return errors.New("STATUSDROP_DOMAIN_GRANTS requires one workspace-uuid=subdomain entry per approved workspace")
+		}
+		c.DomainGrants[id] = host
+	}
+	return nil
 }
 
 func Load() *Config {
@@ -81,6 +113,9 @@ func Load() *Config {
 		FailThreshold:       getEnvAsInt("STATUSDROP_FAIL_THRESHOLD", 3),
 		OKThreshold:         getEnvAsInt("STATUSDROP_OK_THRESHOLD", 2),
 		RetentionDays:       getEnvAsInt("STATUSDROP_RETENTION_DAYS", 90),
+	}
+	if err := cfg.loadDomainAccess(); err != nil {
+		log.Fatalf("[FATAL] %v", err)
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		log.Printf("[WARN] STATUSDROP_PORT %d out of valid range [1, 65535]; defaulting to 3468", cfg.Port)
