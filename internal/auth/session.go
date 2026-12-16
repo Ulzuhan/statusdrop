@@ -15,13 +15,14 @@ import (
 // each request (see revocation.go), so removing someone from a group
 // locks them out on their next request without touching this service.
 type Session struct {
-	UserID    string   `json:"user_id"`
-	Username  string   `json:"username"`
-	Email     string   `json:"email"`
-	SessionID string   `json:"session_id,omitempty"`
-	Groups    []string `json:"groups,omitempty"`
-	IsAdmin   bool     `json:"is_admin"`
-	CreatedAt int64    `json:"created_at"`
+	EmailVerified bool     `json:"email_verified,omitempty"`
+	UserID        string   `json:"user_id"`
+	Username      string   `json:"username"`
+	Email         string   `json:"email"`
+	SessionID     string   `json:"session_id,omitempty"`
+	Groups        []string `json:"groups,omitempty"`
+	IsAdmin       bool     `json:"is_admin"`
+	CreatedAt     int64    `json:"created_at"`
 }
 
 // seal encrypts with AES-GCM under SHA256(secret). The secret signs and

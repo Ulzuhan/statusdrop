@@ -208,6 +208,7 @@ func ProbeTCPWithOptions(ctx context.Context, target string, timeout time.Durati
 
 type Prober struct {
 	deploymentFile      string
+	canAutoResolve      func(string) bool
 	db                  *database.DB
 	interval            time.Duration
 	timeout             time.Duration
@@ -266,6 +267,13 @@ func (p *Prober) SetAllowPrivateTargets(allow bool) {
 	p.mu.Lock()
 	p.allowPrivateTargets = allow
 	p.mu.Unlock()
+}
+
+// SetAutoResolvePolicy sets the optional incident filter for automatic recovery.
+func (p *Prober) SetAutoResolvePolicy(allow func(string) bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.canAutoResolve = allow
 }
 
 // SetNotifier attaches an optional asynchronous WebhookNotifier for incident transitions.
@@ -542,6 +550,7 @@ func (p *Prober) recordOutcome(m *database.Monitor, res ProbeResult, now time.Ti
 	var shouldClose, shouldOpen bool
 	p.mu.Lock()
 	notifier := p.notifier
+	allow := p.canAutoResolve
 	delete(p.inFlight, m.ID)
 	p.lastRun[m.ID] = now
 	if res.OK {
@@ -566,7 +575,7 @@ func (p *Prober) recordOutcome(m *database.Monitor, res ProbeResult, now time.Ti
 	p.mu.Unlock()
 
 	if shouldClose {
-		if open, err := database.OpenIncidentForMonitor(p.db, m.ID); err == nil && open != nil {
+		if open, err := database.OpenIncidentForMonitor(p.db, m.ID); err == nil && open != nil && (allow == nil || allow(open.ID)) {
 			if closed, closeErr := database.CloseIncident(p.db, open.ID, now.Unix()); closeErr == nil && closed != nil {
 				notifier.Notify(WebhookEvent{
 					Event:       "incident.closed",

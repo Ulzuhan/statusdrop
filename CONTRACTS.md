@@ -1,5 +1,7 @@
 # Contracts — StatusDrop v0.7.1
 
+The following routes describe the default configuration. See [workspaces](docs/workspaces.md) for opt-in APIs, storage and the dashboard destination after SSO.
+
 ## Routes
 
 | Method | Path | Auth | Contract |

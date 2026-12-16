@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/Ulzuhan/statusdrop/internal/database"
 	"github.com/Ulzuhan/statusdrop/internal/handlers"
 	"github.com/Ulzuhan/statusdrop/internal/services"
+	"github.com/Ulzuhan/statusdrop/internal/spaces"
 )
 
 func healthEndpointFromEnv() string {
@@ -71,7 +74,21 @@ func main() {
 		cfg.WebhookAllowPrivate,
 	)
 
-	router := handlers.NewRouterWithNotifier(cfg, db, auth.NewAuthService(cfg, db), notifier)
+	var store *spaces.Store
+	if cfg.Workspaces {
+		if !cfg.IsOIDCConfigured() || cfg.AdminGroup == "" {
+			log.Fatal("Workspaces require OIDC and a dedicated admin group")
+		}
+		if cfg.RequiredGroup != "" && strings.EqualFold(cfg.AdminGroup, cfg.RequiredGroup) {
+			log.Fatal("Workspace access and administration must be separate groups")
+		}
+		store, err = spaces.Open(cfg.DBPath + ".spaces.db")
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer store.Close()
+	}
+	router := handlers.NewRouterWithSpaces(cfg, db, auth.NewAuthService(cfg, db), notifier, store)
 
 	// In-process prober: one goroutine, single writer, stops with the server.
 	proberCtx, stopProber := context.WithCancel(context.Background())
@@ -84,10 +101,15 @@ func main() {
 	prober.SetAllowPrivateTargets(cfg.AllowPrivateTargets)
 	prober.SetNotifier(notifier)
 	prober.SetDeploymentFile(cfg.DBPath + ".deployments.json")
-	go func() {
-		defer close(proberDone)
-		prober.Start(proberCtx)
-	}()
+	var workers sync.WaitGroup
+	workers.Go(func() { prober.Start(proberCtx) })
+	if store != nil {
+		// User input never inherits installation-only egress, webhooks or deployment overrides.
+		tenants := services.NewProber(store.ProbeDB(), time.Duration(cfg.CheckIntervalS)*time.Second, time.Duration(cfg.TimeoutMS)*time.Millisecond, cfg.FailThreshold, cfg.OKThreshold, cfg.RetentionDays)
+		tenants.SetAutoResolvePolicy(store.CanAutoResolve)
+		workers.Go(func() { tenants.Start(proberCtx) })
+	}
+	go func() { workers.Wait(); close(proberDone) }()
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	server := &http.Server{

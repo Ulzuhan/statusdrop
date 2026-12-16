@@ -204,6 +204,7 @@ func (a *AuthService) HandleCallback(r *http.Request) (*Session, error) {
 
 	var claims struct {
 		Subject           string   `json:"sub"`
+		EmailVerified     bool     `json:"email_verified"`
 		PreferredUsername string   `json:"preferred_username"`
 		Email             string   `json:"email"`
 		Name              string   `json:"name"`
@@ -221,11 +222,12 @@ func (a *AuthService) HandleCallback(r *http.Request) (*Session, error) {
 		username = claims.Subject
 	}
 	session := &Session{
-		UserID:    claims.Subject,
-		Username:  username,
-		Email:     claims.Email,
-		Groups:    claims.Groups,
-		CreatedAt: time.Now().Unix(),
+		UserID:        claims.Subject,
+		EmailVerified: claims.EmailVerified,
+		Username:      username,
+		Email:         claims.Email,
+		Groups:        claims.Groups,
+		CreatedAt:     time.Now().Unix(),
 	}
 	if err := a.authorizeWithProvider(ctx, provider, oauth2Token, session); err != nil {
 		return nil, err

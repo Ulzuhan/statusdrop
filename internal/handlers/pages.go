@@ -141,7 +141,11 @@ func summary(ms []monitorStatus, open int) (string, string) {
 func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 	p := navigationPreferences(r)
 	if r.URL.Query().Get("sso") == "1" {
-		http.Redirect(w, r, html.UnescapeString(p.path("/admin")), http.StatusFound)
+		path := "/admin"
+		if h.spaces != nil {
+			path = "/app"
+		}
+		http.Redirect(w, r, html.UnescapeString(p.path(path)), http.StatusFound)
 		return
 	}
 	now := time.Now().Unix()
@@ -158,6 +162,10 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 	}
 	var b strings.Builder
 	actions := `<a class="admin" href="` + p.path("/admin") + `" aria-label="` + p.text["admin"] + `"><svg aria-hidden="true" class="kn-icon"><use href="/static/kc/icons-v1.svg#user"></use></svg><span>` + p.text["admin"] + `</span></a>`
+	if h.spaces != nil {
+		label := map[string]string{"es": "Mi panel", "fr": "Mon tableau", "de": "Mein Dashboard", "en": "My dashboard"}[p.language]
+		actions = strings.ReplaceAll(strings.ReplaceAll(actions, "/admin", "/app"), p.text["admin"], label)
+	}
 	h.startPage(&b, p, title, icon, actions, hasSessionCookie(r), false, map[string]any{"monitors": monitors, "incidents": open, "time": now, "title": h.cfg.Title})
 	fmt.Fprintf(&b, `<h1 class="brand">%s</h1><p class="summary">%s</p>`, html.EscapeString(h.cfg.Title), t[heading])
 	if len(open) > 0 {

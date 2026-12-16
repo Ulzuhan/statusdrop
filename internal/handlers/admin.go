@@ -29,7 +29,11 @@ func (h *Handler) requireAdmin(next http.Handler) http.Handler {
 		session, err := h.auth.GetSession(r)
 		if err != nil || session == nil {
 			if strings.Contains(r.Header.Get("Accept"), "text/html") {
-				http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+				login := "/auth/login"
+				if h.spaces != nil {
+					login += "?next=/admin"
+				}
+				http.Redirect(w, r, login, http.StatusSeeOther)
 				return
 			}
 			writeError(w, http.StatusUnauthorized, "unauthorized", "sign in at /auth/login")

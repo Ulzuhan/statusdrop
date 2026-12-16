@@ -18,7 +18,7 @@ RUN go mod download
 
 COPY cmd ./cmd
 COPY internal ./internal
-COPY --from=ui /src/internal/handlers/assets/ui/app.js ./internal/handlers/assets/ui/app.js
+COPY --from=ui /src/internal/handlers/assets/ui/*.js ./internal/handlers/assets/ui/
 
 ARG TARGETARCH
 # The release in VERSION; the image action passes it, a local build says "dev".
