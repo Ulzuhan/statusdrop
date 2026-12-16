@@ -74,6 +74,7 @@ func main() {
 		cfg.WebhookAllowPrivate,
 	)
 
+	var sender *services.WorkspaceSender
 	var store *spaces.Store
 	if cfg.Workspaces {
 		if !cfg.IsOIDCConfigured() || cfg.AdminGroup == "" {
@@ -87,6 +88,11 @@ func main() {
 			log.Fatal(err)
 		}
 		defer store.Close()
+		sender, err = services.NewWorkspaceSender(cfg.PublicURL, cfg.DevMode)
+		if err != nil {
+			log.Fatal(err)
+		}
+		store.EnableMail(sender.EmailEnabled())
 	}
 	router := handlers.NewRouterWithSpaces(cfg, db, auth.NewAuthService(cfg, db), notifier, store)
 
@@ -108,6 +114,7 @@ func main() {
 		tenants := services.NewProber(store.ProbeDB(), time.Duration(cfg.CheckIntervalS)*time.Second, time.Duration(cfg.TimeoutMS)*time.Millisecond, cfg.FailThreshold, cfg.OKThreshold, cfg.RetentionDays)
 		tenants.SetAutoResolvePolicy(store.CanAutoResolve)
 		workers.Go(func() { tenants.Start(proberCtx) })
+		workers.Go(func() { store.Run(proberCtx, sender.Send) })
 	}
 	go func() { workers.Wait(); close(proberDone) }()
 

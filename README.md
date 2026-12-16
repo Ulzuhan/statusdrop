@@ -10,7 +10,7 @@ no telemetry.
 Track HTTP and TCP services, follow incident updates and share availability
 through `/api/status.json` or SVG badges. Probes run every 30 seconds by default.
 
-- **[User workspaces](docs/workspaces.md).** Optional OIDC dashboards, team-only pages, public sharing and RSS. User data has its own SQLite file.
+- **[User workspaces](docs/workspaces.md).** Optional OIDC dashboards, team-only pages, public sharing, RSS, alert rules and email subscriptions. User data has its own SQLite file.
 - **Service history.** Compare 7, 30 or 90 days of checks, select a day and
   inspect the last 24 hours of availability and p95 latency. Days without
   measurements stay distinct from successful checks.

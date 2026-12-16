@@ -105,6 +105,17 @@ func TestWorkspaceHTTP(t *testing.T) {
 	for i, action := range []string{"incident", "update", "resolve"} {
 		call(cookie, path+"/"+action, fmt.Sprintf(`{"revision":%d,"id":"%s","name":"Service & Test"}`, i+2, mid), 204)
 	}
+	s.EnableMail(true)
+	call("", path+"/preview?lang=de&kind=confirm", "", 401)
+	call(cookie, path+"/preview?lang=fr&kind=unknown", "", 422)
+	if preview := call(cookie, path+"/preview?lang=de&kind=confirm", "", 200); !strings.Contains(preview, "Bestätige") || strings.Contains(preview, "host.example/hidden") {
+		t.Fatal("bad mail preview")
+	}
+	route := "/api/subscriptions/" + id + "/"
+	call("", route+"subscribe", "no-media", 415)
+	call("", route+"subscribe", `{"lang":"es"}`, 422)
+	call("", route+"subscribe", fmt.Sprintf(`{"lang":"es","email":"test@example.org","ids":["%s"],"updates":true}`, mid), 204)
+	call("", route+"manage", `{"token":"invalid"}`, 404)
 	out := call("", "/api/boards/public/"+id, "", 200)
 	if strings.Contains(out, "hidden") || strings.Contains(out, "settings") {
 		t.Fatal("private data exposed")

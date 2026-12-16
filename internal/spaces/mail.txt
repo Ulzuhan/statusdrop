@@ -1,0 +1,28 @@
+notices|Alertas|Alerts|Alertes|Alarme
+outage|Caída|Outage|Panne|Ausfall
+slow|Latencia alta|High latency|Latence élevée|Hohe Latenz
+testTitle|Tu alerta está lista|Your alert is ready|Votre alerte est prête|Dein Alarm ist bereit
+testBody|Así se verá un aviso del equipo. Esta prueba no abre una incidencia ni afecta a la disponibilidad.|This is how a team alert will look. This test does not create an incident or affect uptime.|Voici un aperçu d’une alerte d’équipe. Ce test ne crée aucun incident et ne modifie pas la disponibilité.|So sieht eine Teammeldung aus. Der Test erstellt keinen Vorfall und beeinflusst die Verfügbarkeit nicht.
+acceptIt|Aceptar invitación|Accept invitation|Accepter l’invitation|Einladung annehmen
+invited|Te invitan a|You’re invited to|Invitation à rejoindre|Einladung zu
+inviteOnly|Solo lectura|Read only|Lecture seule|Nur Lesen
+incidentSubject|Interrupción del servicio|Service interruption|Interruption du service|Dienstunterbrechung
+upTitle|Servicio restablecido|Service restored|Service rétabli|Dienst wieder verfügbar
+internalDown|El monitor no responde|Monitor is unreachable|Le moniteur ne répond plus|Monitor nicht erreichbar
+internalDescription|El monitor ha superado el umbral de fallos. Revisa las últimas comprobaciones antes de publicar una actualización.|The monitor has reached the failure threshold. Review the latest checks before posting an update.|Le seuil d’échecs est atteint. Consultez les dernières vérifications avant de publier une mise à jour.|Der Fehlerschwellenwert wurde erreicht. Prüfe die letzten Messungen vor einer öffentlichen Meldung.
+scheduledText|Durante la intervención puede haber interrupciones breves. Consulta el estado del servicio para ver las últimas novedades.|Brief interruptions are possible during maintenance. Check the status page for updates.|De brèves interruptions sont possibles pendant la maintenance. Consultez la page d’état pour les dernières nouvelles.|Während der Wartung kann es zu kurzen Unterbrechungen kommen. Aktuelle Informationen findest du auf der Statusseite.
+confirmTitle|Confirma tu suscripción|Confirm your subscription|Confirmez votre abonnement|Bestätige dein Abonnement
+confirmText|Confirma tu dirección para recibir avisos de los servicios seleccionados. El enlace es válido durante 24 horas.|Confirm your email to get updates for the selected services. This link is valid for 24 hours.|Confirmez votre adresse pour recevoir des alertes sur les services choisis. Ce lien est valable 24 heures.|Bestätige deine E-Mail-Adresse, um Meldungen für die ausgewählten Dienste zu erhalten. Dieser Link ist 24 Stunden gültig.
+confirmIt|Confirmar suscripción|Confirm subscription|Confirmer l’abonnement|Abonnement bestätigen
+ignore|Si no lo solicitaste, puedes ignorar este correo.|If you did not request this, you can ignore this email.|Si vous n’êtes pas à l’origine de cette demande, ignorez ce message.|Falls du diese E-Mail nicht angefordert hast, kannst du sie ignorieren.
+whyMail|Recibes este correo por tu suscripción a la página de estado de|You receive these emails because you subscribed to the status page for|Vous recevez cet e-mail car vous suivez la page d’état de|Du erhältst diese E-Mail aufgrund deines Abonnements der Statusseite von
+whyTeam|Aviso interno del espacio|Internal workspace notice|Notification interne de l’espace|Interne Meldung des Arbeitsbereichs
+manageSub|Gestionar suscripción|Manage subscription|Gérer mon abonnement|Abonnement verwalten
+viewBoard|Ver estado|View status|Voir l’état|Status ansehen
+planned|Mantenimiento previsto|Planned maintenance|Maintenance prévue|Geplante Wartung
+removeSub|Darme de baja|Unsubscribe|Me désabonner|Abmelden
+inviteText|Accede con la cuenta invitada para consultar el estado privado del equipo. Tienes siete días para aceptar.|Sign in with the invited account to view the private status page. You have seven days to accept.|Connectez-vous avec le compte invité pour consulter la page privée. Vous avez sept jours pour accepter.|Melde dich mit dem eingeladenen Konto an, um die private Statusseite zu öffnen. Die Einladung gilt sieben Tage.
+problemText|Se ha abierto una incidencia. Consulta el estado del servicio para seguir las novedades.|An incident has been opened. Check the status page for updates.|Un incident a été ouvert. Consultez la page d’état pour suivre son évolution.|Eine Störung wurde gemeldet. Aktuelle Informationen findest du auf der Statusseite.
+upText|La incidencia ha finalizado. Puedes consultar la evolución del servicio en StatusDrop.|The incident has ended. You can review the service history in StatusDrop.|L’incident est terminé. Consultez l’historique du service dans StatusDrop.|Die Störung ist beendet. Den Verlauf findest du in StatusDrop.
+slowText|El tiempo de respuesta ha superado el umbral de tu regla.|Response time has exceeded your rule’s threshold.|Le temps de réponse a dépassé le seuil de votre règle.|Die Antwortzeit liegt über dem Schwellenwert deiner Regel.
+returning|Ya tienes una suscripción. Puedes cambiar tus preferencias desde este enlace.|You already have a subscription. Use this link to change your preferences.|Votre abonnement est actif. Ce lien permet de modifier vos préférences.|Du hast bereits ein Abonnement. Über diesen Link kannst du deine Einstellungen ändern.

@@ -23,7 +23,7 @@ STATUSDROP_REQUIRED_GROUP=statusdrop
 STATUSDROP_ADMIN_GROUP=statusdrop-admins
 ```
 
-Set the existing issuer, client ID, client secret, redirect URI, public URL, session secret and account URL for that environment. The subject key uses the issuer URL and OIDC subject. Keep the issuer spelling stable. Invitations use verified email, expire after seven days and require explicit acceptance. Afterwards access belongs to the subject. The invitation appears in the matching user's dashboard. No invitation emails are sent.
+Set the existing issuer, client ID, client secret, redirect URI, public URL, session secret and account URL for that environment. The subject key uses the issuer URL and OIDC subject. Keep the issuer spelling stable. Invitations use verified email, expire after seven days and require explicit acceptance. Afterwards access belongs to the subject. The invitation appears in the matching user's dashboard. With SMTP enabled, StatusDrop also emails a link to the dashboard.
 
 ## Storage and recovery
 
@@ -40,3 +40,22 @@ The original prober keeps its private-target setting, hook and deployment file. 
 - `GET /api/spaces/{space}?days=1` is owner-only. Readers use `GET /api/boards/{public|team}/{space}`. Neither reader projection contains targets, check errors, addresses of members, or settings.
 - `POST /api/spaces/{space}/{action}` accepts `monitor`, `pause`, `resume`, `incident`, `update`, `resolve`, `rename`, `page`, `invite`, `accept` and `remove`. Mutations require a session, same-origin protection, JSON, and `X-StatusDrop: 1`. Owner changes include the current settings revision. A stale edit returns 409. Newly public services require explicit confirmation.
 - Display options are `lang=en|es|fr|de` and `kc_theme=system|dark|light`. Labels and timestamps are localized. User-entered names, titles and updates keep their original text.
+
+## Workspace alerts
+
+Open `/app?view=alertas` to configure rules and `/app?view=correos` to preview the HTML produced by the delivery renderer. Preview links are inactive. Choose `lang` for the interface and set the delivery language separately on each channel or subscription.
+
+- Owners can create up to 20 rules. Each rule evaluates consecutive samples independently for each selected monitor. A failed probe interrupts a latency streak. Configure one to five triggering and recovery samples, optional recovery notices, and reminders at 15, 30, 60 or 120 minutes. Editing a rule or pausing a monitor resets its counters. Only new samples are evaluated.
+- Email goes to the verified owner address. The other destinations are a Telegram bot token and chat ID joined by a slash, a Discord webhook, or an HTTPS endpoint on port 443. Webhook JSON includes `event`, `space`, `rule`, `monitor`, `timestamp` and localized `text`. Internal messages include the monitor target. The server masks stored endpoints in API responses. These credentials are stored in the workspace SQLite file. Protect both the file and backups accordingly.
+- A test contacts the active channels for the chosen rule without creating an incident. The dashboard lists the last 80 team deliveries. Sent means the receiving server accepted the request. The worker retries after 30 seconds, two minutes and ten minutes. Delivery can repeat if the process exits between remote acceptance and recording the result. Run one dispatcher per workspace database.
+- Maintenance uses UTC. Checks, uptime history and incident tracking continue while notices are muted. Announcing a window shows its schedule and published services on the public page. The private maintenance name stays internal. Creating or updating an announcement queues mail for confirmed subscribers to the affected public services. Cancellation removes the notice and pending deliveries. It cannot recall an accepted message.
+
+## Email and public subscriptions
+
+Configure an SMTP relay with `STATUSDROP_SMTP_ADDR` (host and port) and `STATUSDROP_SMTP_FROM` (bare sender address). Set `STATUSDROP_SMTP_USER` and `STATUSDROP_SMTP_PASSWORD` for authenticated relays. Use an HTTPS `STATUSDROP_PUBLIC_URL` for links. The client requires STARTTLS except for a numeric loopback relay in development mode. Leaving the SMTP address empty disables email and public signup. RSS and dashboard invitations remain available.
+
+The public page at `/s/{space}` accepts subscriptions for published services only. Visitors can choose incident opening and recovery, planned maintenance, or both. Published incidents trigger public mail. Technical thresholds apply to team channels. Each subscription requires explicit confirmation within 24 hours. A new request for an existing subscription sends a management link without overwriting preferences. These links grant access to just that subscription. Unsubscribing invalidates the links and deletes the subscription and its queued messages. Each space supports up to 1,000 confirmed and pending subscriptions combined.
+
+- Owner actions include `rule`, `rule-delete`, `test`, `channel`, `maintenance` and `maintenance-delete`. The preview API is `GET /api/spaces/{space}/preview?lang=en&kind=confirm`.
+- The public interface posts JSON with `X-StatusDrop: 1` to `/api/subscriptions/{space}/{action}`. The actions are `subscribe`, `confirm`, `manage`, `save` and `cancel`. Mail links place tokens in the fragment. Opening a link alone never confirms or cancels a subscription.
+- The companion database stores the signing key, delivery queue, streaks and preferences. Back up that file together with its WAL or use SQLite online backup. The worker purges expired requests and delivery entries older than 30 days. Existing uptime records keep their configured retention.

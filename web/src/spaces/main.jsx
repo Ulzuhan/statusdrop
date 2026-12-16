@@ -2,6 +2,9 @@ import { useEffect, useState, useRef, useId } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   UserRound,
+  Bell,
+  MailCheck,
+  Inbox,
   Rss,
   PlusCircle,
   Activity,
@@ -44,10 +47,22 @@ import { dict, languages } from './copy.mjs'
 
 import { createPortal } from 'react-dom'
 
+import { AlertCenter, EmailGallery, ReaderFlow, MaintenanceNotice } from './alerts.jsx'
+
+function useHash() {
+  const [hash, set] = useState(location.hash)
+  useEffect(() => {
+    const change = () => set(location.hash)
+    window.addEventListener('hashchange', change)
+    return () => window.removeEventListener('hashchange', change)
+  }, [])
+  return hash.split('/').slice(1)
+}
 const nav = [
   ['resumen', 'overview', LayoutDashboard],
   ['monitores', 'monitors', Radio],
   ['incidencias', 'issues', TriangleAlert],
+  ['alertas', 'notices', Bell],
   ['paginas', 'pages', PanelTop],
   ['equipo', 'team', Users],
 ]
@@ -222,6 +237,13 @@ function Summary({ items }) {
 const root = document.querySelector('#app'),
   l = document.documentElement.lang,
   t = dict[l]
+const entryURL = new URL(location.href)
+const entryView = entryURL.searchParams.get('view')
+if (location.pathname === '/app' && ['alertas', 'correos'].includes(entryView)) {
+  entryURL.hash = '/' + entryView
+  entryURL.searchParams.delete('view')
+  history.replaceState(null, '', entryURL)
+}
 const theme = document.documentElement.dataset.theme
 const prefs = '?lang=' + l + '&kc_theme=' + theme
 document.querySelectorAll('.kn-languages a,.kn-theme a').forEach((a) =>
@@ -286,7 +308,7 @@ async function api(url, body, signal) {
   }
   return response.status === 204 ? null : response.json()
 }
-function useResource(url, version = 0) {
+function useResource(url, version = 0, period = 30000) {
   const [result, set] = useState({})
   useEffect(() => {
     let request = null,
@@ -307,7 +329,7 @@ function useResource(url, version = 0) {
       if (!document.hidden) load()
     }
     load()
-    const timer = setInterval(refresh, 30000)
+    const timer = setInterval(refresh, period)
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('pageshow', refresh)
     return () => {
@@ -317,7 +339,7 @@ function useResource(url, version = 0) {
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('pageshow', refresh)
     }
-  }, [url, version])
+  }, [url, version, period])
   return result.url === url ? result : {}
 }
 function Avatar({ name }) {
@@ -630,6 +652,7 @@ function Share({ url, title = t.copy, close }) {
 }
 
 function Reader() {
+  const [stage, token = ''] = useHash()
   const [, route, id] = location.pathname.split('/'),
     team = route === 'team'
   const [days, range] = useState(30),
@@ -663,12 +686,14 @@ function Reader() {
         </label>
         <a
           className="icon"
-          href={q(
-            l,
-            theme === 'light' || (theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches)
-              ? 'dark'
-              : 'light',
-          )}
+          href={
+            q(
+              l,
+              theme === 'light' || (theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches)
+                ? 'dark'
+                : 'light',
+            ) + location.hash
+          }
           aria-label={t.theme}
         >
           {theme === 'light' ? <Moon /> : <Sun />}
@@ -676,6 +701,30 @@ function Reader() {
       </div>
     </header>
   )
+  if (
+    !team &&
+    ['subscribe', 'confirm', 'manage', 'ok', 'cancel', 'cancelled'].includes(stage) &&
+    (b || (error === 'denied' && stage !== 'subscribe'))
+  )
+    return (
+      <ReaderFlow
+        key={stage + token}
+        {...{
+          stage,
+          token,
+          t,
+          l,
+          Mark,
+          Logo,
+          prefs: prefsBar,
+          api,
+          space: id,
+          visible: b?.monitors || [],
+          ServiceIcon,
+          name: b?.name || 'StatusDrop',
+        }}
+      />
+    )
   if (!b)
     return (
       <>
@@ -705,10 +754,17 @@ function Reader() {
           {team ? (
             <Logout />
           ) : (
-            <button className="secondary" onClick={() => open('rss')}>
-              <Rss />
-              {t.alerts}
-            </button>
+            <div className="boardSubscribe">
+              <button className="icon" aria-label="RSS" title="RSS" onClick={() => open('rss')}>
+                <Rss size={18} />
+              </button>
+              {b.subscriptions && (
+                <a className="primary" href="#/subscribe">
+                  <Bell />
+                  {t.alerts}
+                </a>
+              )}
+            </div>
           )}
         </div>
         <section className={cx('hero', warn ? 'degraded' : off && 'quiet')}>
@@ -728,6 +784,10 @@ function Reader() {
           </div>
           <Pulse warn={warn} off={off} />
         </section>
+        {!team &&
+          b.windows?.map((w, i) => (
+            <MaintenanceNotice key={i} c={{ a: { slots: [w] }, t, l, visible: items }} />
+          ))}
         {issues
           .filter((i) => !i.closed)
           .map((i, k) => (
@@ -1316,22 +1376,31 @@ function Popup({ children, icon, label, kind, cls = 'icon' }) {
     </div>
   )
 }
-const routeKey = () => nav.find(([key]) => key === location.hash.split('/')[1]) || nav[0]
+const routeKey = () =>
+  [...nav, ['correos', 'inbox', Inbox]].find(([key]) => key === location.hash.split('/')[1]) || nav[0]
 function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
   const [view, page] = useState(routeKey)
+  const [, ...parts] = useHash()
+  const [problem, fail] = useState('')
+  const saving = useRef(false)
   const [scope, period] = useState(1),
     [mobile, toggle] = useState(false),
     [dialog, show] = useState(null),
     [note, flash] = useState('')
   const [route, key] = view
   const rootPath = '/api/spaces/' + selected.id
-  const { value: b, error } = useResource(rootPath + '?days=' + scope, version)
+  const { value: b, error } = useResource(
+    rootPath + '?days=' + scope,
+    version,
+    route === 'alertas' ? 4500 : 30000,
+  )
   const timer = useRef(null),
     drawer = useRef(null),
     trigger = useRef(null)
   useEffect(() => {
     const changed = () => {
       page(routeKey())
+      fail('')
       toggle(false)
       show(null)
       scrollTo(0, 0)
@@ -1393,12 +1462,62 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
       location.assign(publicURL(payload.id, 'team'))
       return
     }
-    await api(rootPath + '/' + action, payload)
+    await api(rootPath + '/' + action, { ...payload, lang: l })
     close()
     refresh()
     flash(t.saved)
     clearTimeout(timer.current)
     timer.current = setTimeout(() => flash(''), 2200)
+  }
+  const goAlert = (page, sub = '') => {
+    if (page === 'publica') {
+      if (cfg.public.length) {
+        location.assign(publicURL(b.id, 'public'))
+        return
+      }
+      page = 'paginas'
+    }
+    location.hash = '/' + page + (sub ? '/' + sub : '')
+  }
+  const put = async (action, payload) => {
+    if (saving.current) return false
+    saving.current = true
+    fail('')
+    try {
+      await commit(action, { ...payload, revision: cfg.revision })
+      return true
+    } catch (e) {
+      fail(e.message === 'invalid' ? t.invalidData : t[e.message] || t.failure)
+      return false
+    } finally {
+      saving.current = false
+    }
+  }
+  const menu = (
+    <button className="icon burger" aria-label={t.menu} ref={trigger} onClick={() => toggle(true)}>
+      <Menu />
+    </button>
+  )
+  const alertProps = {
+    menu,
+    l,
+    t,
+    ServiceIcon,
+    Sheet,
+    put,
+    go: goAlert,
+    slug: (key) => '#/' + key,
+    subroute: parts.join('/'),
+    email: info.email,
+    mail: b.subscriptions,
+    name: b.name,
+    path: rootPath,
+    useResource,
+    items: items.map((m) => ({ ...m, paused: !m.active, host: m.target })),
+    visible: items.filter((m) => cfg.public.includes(m.id)),
+    a: { ...cfg.alerts, logs: cfg.alerts.logs.map((entry) => ({ ...entry, time: clock(entry.created) })) },
+    problem,
+    clear: () => fail(''),
   }
   const profile = (
     <Popup
@@ -1491,6 +1610,21 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
       </nav>
       <div className="previews">
         <div className="caption">{t.preview}</div>
+        <a
+          href="#/correos"
+          className={cx('nav', route === 'correos' && 'selected')}
+          aria-current={route === 'correos' ? 'page' : undefined}
+        >
+          <Inbox />
+          {t.inbox}
+        </a>
+        {cfg.public.length > 0 && b.subscriptions && (
+          <a className="nav" href={publicURL(b.id, 'public') + '#/subscribe'} target="_blank" rel="noopener">
+            <MailCheck />
+            {t.subscriber}
+            <ArrowUpRight className="endIcon" />
+          </a>
+        )}
         {previews.map(([r, key, I]) => (
           <a
             key={r}
@@ -1528,49 +1662,60 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
       <div className="shell wrap">
         {sidebar}
         <main className="workspace" inert={mobile}>
-          <div className="title">
-            <div className="titleGroup">
-              <button className="icon burger" aria-label={t.menu} ref={trigger} onClick={() => toggle(true)}>
-                <Menu />
-              </button>
-              <div>
-                <div className="eyebrow">
-                  <i />
-                  {b.name}
+          {route === 'alertas' ? (
+            <AlertCenter {...alertProps} />
+          ) : route === 'correos' ? (
+            <EmailGallery {...alertProps} />
+          ) : (
+            <div className="title">
+              <div className="titleGroup">
+                <button
+                  className="icon burger"
+                  aria-label={t.menu}
+                  ref={trigger}
+                  onClick={() => toggle(true)}
+                >
+                  <Menu />
+                </button>
+                <div>
+                  <div className="eyebrow">
+                    <i />
+                    {b.name}
+                  </div>
+                  <h1>{t[key]}</h1>
                 </div>
-                <h1>{t[key]}</h1>
+              </div>
+              <div className="actions">
+                {listMode && items.length > 0 && (
+                  <>
+                    <Segments
+                      value={scope}
+                      onChange={period}
+                      items={[
+                        [1, '24 h'],
+                        [7, '7 ' + t.unit],
+                        [30, '30 ' + t.unit],
+                      ]}
+                      label={t.period}
+                    />
+                    {add}
+                  </>
+                )}
+                {route === 'equipo' && (
+                  <button className="primary" onClick={() => edit('invite')}>
+                    <Plus />
+                    {t.invite}
+                  </button>
+                )}
+                {route === 'incidencias' && items.length > opened.length && (
+                  <button className="primary" onClick={() => edit('incident')}>
+                    <Plus />
+                    {t.newIssue}
+                  </button>
+                )}
               </div>
             </div>
-            <div className="actions">
-              {listMode && items.length > 0 && (
-                <>
-                  <Segments
-                    value={scope}
-                    onChange={period}
-                    items={[
-                      [1, '24 h'],
-                      [7, '7 ' + t.unit],
-                      [30, '30 ' + t.unit],
-                    ]}
-                    label={t.period}
-                  />
-                  {add}
-                </>
-              )}
-              {route === 'equipo' && (
-                <button className="primary" onClick={() => edit('invite')}>
-                  <Plus />
-                  {t.invite}
-                </button>
-              )}
-              {route === 'incidencias' && items.length > opened.length && (
-                <button className="primary" onClick={() => edit('incident')}>
-                  <Plus />
-                  {t.newIssue}
-                </button>
-              )}
-            </div>
-          </div>
+          )}
           {pending.map((s) => (
             <button className="notice" key={s.id} onClick={() => edit('accept', s)}>
               <Users />
@@ -1652,7 +1797,7 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
 }
 function App() {
   const [version, set] = useState(0),
-    [id, select] = useState(''),
+    [id, select] = useState(() => new URLSearchParams(location.search).get('space') || ''),
     [auth, user] = useState(null),
     [failure, fail] = useState('')
   const { value: info, error } = useResource('/api/spaces', version)
@@ -1678,6 +1823,9 @@ function App() {
   }
   const changeSpace = (value) => {
     select(value)
+    const url = new URL(location.href)
+    url.searchParams.delete('space')
+    history.replaceState(null, '', url)
     try {
       sessionStorage.setItem('sd:' + auth.user_id, value)
     } catch {}

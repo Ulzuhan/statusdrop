@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -32,17 +33,39 @@ func afterLogin(next string, p preferences) string {
 	return html.UnescapeString(p.path(path))
 }
 
+// Preserve only known workspace entry points across the identity provider.
+func workspaceEntry(path string, q url.Values) string {
+	u, err := url.Parse(path)
+	if err != nil || u.Path != "/app" && u.Path != "/auth/login" {
+		return path
+	}
+	v := u.Query()
+	if id, err := uuid.Parse(q.Get("space")); err == nil {
+		v.Set("space", id.String())
+	}
+	switch q.Get("view") {
+	case "alertas", "correos":
+		v.Set("view", q.Get("view"))
+	}
+	u.RawQuery = v.Encode()
+	return u.String()
+}
+
 func (h *Handler) mountSpaces(r chi.Router, csrf *http.CrossOriginProtection) {
 	r.Get("/app", h.workspaceShell)
 	r.Get("/team/{id}", h.workspaceShell)
 	r.Get("/s/{id}", h.workspaceShell)
 	apiLimit := RateLimitMiddleware(NewIPRateLimiterWithConfig(6, 120, 10000, h.cfg.TrustedProxies))
+	signupLimit := RateLimitMiddleware(NewIPRateLimiterWithConfig(0.05, 8, 10000, h.cfg.TrustedProxies))
+	r.With(csrf.Handler, apiLimit, signupLimit).Post("/api/subscriptions/{id}/subscribe", h.subscribe)
+	r.With(csrf.Handler, apiLimit).Post("/api/subscriptions/{id}/{action}", h.subscription)
 	r.With(apiLimit).Get("/s/{id}/feed.xml", h.workspaceFeed)
 	r.Route("/api/spaces", func(r chi.Router) {
 		r.Use(csrf.Handler, apiLimit)
 		r.Get("/", h.workspaceList)
 		r.Post("/", h.workspaceList)
 		r.Get("/{id}", h.workspaceBoard)
+		r.Get("/{id}/preview", h.mailPreview)
 		r.Post("/{id}/{action}", h.workspaceChange)
 	})
 	r.With(apiLimit).Get("/api/boards/{audience}/{id}", h.workspaceBoard)
@@ -53,7 +76,7 @@ func (h *Handler) workspaceShell(w http.ResponseWriter, r *http.Request) {
 	app := r.URL.Path == "/app"
 	if app {
 		if _, err := h.auth.GetSession(r); err != nil {
-			http.Redirect(w, r, html.UnescapeString(p.path("/auth/login")), http.StatusSeeOther)
+			http.Redirect(w, r, workspaceEntry(html.UnescapeString(p.path("/auth/login")), r.URL.Query()), http.StatusSeeOther)
 			return
 		}
 	} else if uuid.Validate(chi.URLParam(r, "id")) != nil {
@@ -166,6 +189,24 @@ func (h *Handler) workspaceBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, b)
 }
+func (h *Handler) mailPreview(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.spaceUser(w, r)
+	if !ok {
+		return
+	}
+	b, err := h.spaces.Snapshot(user, chi.URLParam(r, "id"), "owner", 1)
+	if err != nil {
+		spaceError(w, err)
+		return
+	}
+	q := r.URL.Query()
+	letter, err := b.Preview(q.Get("kind"), q.Get("item"), q.Get("lang"))
+	if err != nil {
+		spaceError(w, err)
+		return
+	}
+	writeJSON(w, 200, letter)
+}
 func (h *Handler) workspaceChange(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.spaceUser(w, r)
 	if !ok {
@@ -180,6 +221,35 @@ func (h *Handler) workspaceChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) subscribe(w http.ResponseWriter, r *http.Request) {
+	h.changeSubscription(w, r, "subscribe")
+}
+func (h *Handler) subscription(w http.ResponseWriter, r *http.Request) {
+	action := chi.URLParam(r, "action")
+	if action == "subscribe" {
+		http.NotFound(w, r)
+		return
+	}
+	h.changeSubscription(w, r, action)
+}
+func (h *Handler) changeSubscription(w http.ResponseWriter, r *http.Request, action string) {
+	w.Header().Set("Cache-Control", "no-store")
+	var c spaces.Subscription
+	if !spaceJSON(w, r, &c) {
+		return
+	}
+	result, err := h.spaces.Subscription(chi.URLParam(r, "id"), action, c)
+	if err != nil {
+		spaceError(w, err)
+		return
+	}
+	if result == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, 200, result)
 }
 
 type feedItem struct {

@@ -17,7 +17,11 @@ import (
 	"github.com/google/uuid"
 )
 
-type Store struct{ db *database.DB }
+type Store struct {
+	db   *database.DB
+	mail bool
+	key  []byte
+}
 type User struct{ ID, Email string }
 
 var (
@@ -60,7 +64,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = db.Exec(schema); err != nil {
+	if _, err = db.Exec(schema + alertSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -69,7 +73,12 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("workspace store contains unscoped monitors or cannot be verified")
 	}
-	return &Store{db}, nil
+	s := &Store{db: db}
+	if err = db.QueryRow("SELECT secret FROM subscription_key WHERE id=1").Scan(&s.key); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
 }
 func (s *Store) Close() error          { return s.db.Close() }
 func (s *Store) ProbeDB() *database.DB { return s.db }
@@ -148,6 +157,10 @@ func (s *Store) Create(u User, name string, personal bool) (string, error) {
 // IDs in a mutation are untrusted. All changes, including the revision check,
 // run under the same immediate transaction as the ownership check.
 type Change struct {
+	Rule     *Rule    `json:"rule"`
+	Slot     *Slot    `json:"slot"`
+	Channel  *Channel `json:"channel"`
+	Lang     string   `json:"lang"`
 	Revision int      `json:"revision"`
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
@@ -209,6 +222,8 @@ func (s *Store) Change(u User, id, action string, c Change) error {
 		case "resolve", "incident", "update":
 			err = incident(tx, action, c, now)
 		}
+	case "rule", "rule-delete", "channel", "maintenance", "maintenance-delete", "test":
+		err = s.changeAlert(tx, id, u, action, c, now)
 	case "page":
 		err = savePage(tx, id, c)
 	case "rename":
@@ -233,11 +248,24 @@ func (s *Store) Change(u User, id, action string, c Change) error {
 			return ErrLimit
 		}
 		var result sql.Result
-		result, err = tx.Exec("INSERT OR IGNORE INTO reader VALUES(?,?,?,NULL,?)", uuid.NewString(), id, address, now+7*86400)
+		inviteID := uuid.NewString()
+		result, err = tx.Exec("INSERT OR IGNORE INTO reader VALUES(?,?,?,NULL,?)", inviteID, id, address, now+7*86400)
 		if err == nil {
 			if count, _ := result.RowsAffected(); count != 1 {
 				return ErrInput
 			}
+		}
+		if err == nil && s.mail {
+			if err = tx.QueryRow("SELECT COUNT(*) FROM delivery WHERE space_id=? AND kind='invite' AND created>?", id, now-86400).Scan(&n); err != nil {
+				return err
+			}
+			if n >= 50 {
+				return ErrLimit
+			}
+			if !language(c.Lang) {
+				c.Lang = "en"
+			}
+			_, err = tx.Exec("INSERT INTO delivery(space_id,kind,ref,created,lang) VALUES(?,'invite',?,?,?)", id, inviteID, now, c.Lang)
 		}
 	case "remove":
 		var result sql.Result
@@ -330,7 +358,7 @@ func savePage(tx *sql.Tx, id string, c Change) error {
 	if _, err := tx.Exec("UPDATE space SET "+title+"=? WHERE id=?", c.Name, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("UPDATE scope SET "+flag+"=0 WHERE space_id=?", id); err != nil {
+	if _, err := tx.Exec("UPDATE scope SET "+flag+"=0 WHERE space_id=? AND monitor_id NOT IN(SELECT value FROM json_each(?) WHERE value IS NOT NULL)", id, serialize(c.Selected)); err != nil {
 		return err
 	}
 	for _, mid := range c.Selected {
