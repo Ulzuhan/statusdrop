@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.1 — Monitor status and settings (2026-12-16)
+
+- Show when active monitors have missed three checks. Missing data preserves
+  uptime history and does not trigger a new incident or alert.
+- Keep custom check intervals when editing monitors. Add HTTPS automatically
+  for pasted hostnames and explain workspace limits and duplicate entries
+  in English, Spanish, French and German.
+- Existing data, published links and domain settings need no migration.
+
 ## v0.11.0 — Custom domain requests (2026-12-16)
 
 - Workspace owners can preview a branded address and prepare a quote request
