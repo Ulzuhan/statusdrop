@@ -26,7 +26,6 @@ accessGone|Retirar acceso|Remove access|Retirer l’accès|Zugriff entziehen
 admin|Administración|Administration|Administration|Verwaltung
 domainHint|Solo HTTPS en dominios públicos, sin parámetros ni credenciales.|HTTPS on public domains only, without query strings or credentials.|HTTPS sur domaines publics uniquement, sans paramètres ni identifiants.|Nur HTTPS auf öffentlichen Domains ohne Parameter oder Zugangsdaten.
 autoIssue|El servicio no responde|Service unavailable|Service indisponible|Dienst nicht erreichbar
-
 unit|d|d|j|T
 panel|Panel|Dashboard|Tableau de bord|Dashboard
 overview|Resumen|Overview|Vue d’ensemble|Übersicht
@@ -140,6 +139,124 @@ systemStatus|Estado del sistema|System status|État du système|Systemstatus
 powered|Con tecnología de|Powered by|Propulsé par|Bereitgestellt von
 help|Detalle del servicio|Service details|Détail du service|Dienstdetails
 noData|Sin datos|No data|Sans données|Keine Daten
+notices|Alertas|Alerts|Alertes|Alarme
+inbox|Correos|Emails|E-mails|E-Mails
+subscriber|Suscripción|Subscription|Abonnement|Abonnement
+subscriberView|Vista del suscriptor|Subscriber view|Vue abonné|Abonnentenansicht
+rules|Reglas|Rules|Règles|Regeln
+channels|Canales|Channels|Canaux|Kanäle
+maintenance|Mantenimiento|Maintenance|Maintenance|Wartung
+rulesTitle|Reglas de alerta|Alert rules|Règles d’alerte|Alarmregeln
+makeRule|Nueva regla|New rule|Nouvelle règle|Neue Regel
+editRule|Editar regla|Edit rule|Modifier la règle|Regel bearbeiten
+ruleName|Nombre de la regla|Rule name|Nom de la règle|Regelname
+rule1|Servicios críticos|Critical services|Services critiques|Kritische Dienste
+mail|Correo|Email|E-mail|E-Mail
+outage|Caída|Outage|Panne|Ausfall
+slow|Latencia alta|High latency|Latence élevée|Hohe Latenz
+restored|Recuperación|Recovery|Rétablissement|Wiederherstellung
+checksMissed|Fallos seguidos|Consecutive failures|Échecs consécutifs|Fehler in Folge
+checksBack|Aciertos para cerrar|Successes to resolve|Succès pour clôturer|Erfolge zum Beenden
+repeatEvery|Repetir si continúa el fallo|Repeat during the outage|Rappeler si la panne persiste|Bei anhaltendem Ausfall wiederholen
+onceOnly|Solo al inicio|Only at the start|Au début uniquement|Nur zu Beginn
+limitMS|Umbral en ms|Threshold in ms|Seuil en ms|Grenzwert in ms
+trigger|Condición|Condition|Condition|Bedingung
+onRecovery|Avisar al recuperarse|Notify on recovery|Alerter au rétablissement|Bei Erholung benachrichtigen
+checksSlow|Lecturas lentas seguidas|Consecutive slow checks|Relevés lents consécutifs|Langsame Messungen in Folge
+receivers|Dónde avisar|Where to notify|Destinataires|Benachrichtigungsziele
+noRoutes|Selecciona un canal activo y al menos un monitor.|Choose an active channel and at least one monitor.|Choisissez un canal actif et au moins un moniteur.|Wähle einen aktiven Kanal und mindestens einen Monitor.
+offRule|Pausada|Paused|En pause|Pausiert
+removeRule|Eliminar regla|Delete rule|Supprimer la règle|Regel löschen
+removeSure|¿Eliminar esta regla?|Delete this rule?|Supprimer cette règle ?|Diese Regel löschen?
+onOff|Activar o pausar|Enable or pause|Activer ou suspendre|Aktivieren oder pausieren
+sim|Simulación|Simulation|Simulation|Simulation
+signal|Secuencia de comprobaciones|Check sequence|Séquence de vérifications|Prüfverlauf
+tryRule|Probar regla|Test rule|Tester la règle|Regel testen
+showMails|Ver correos|View emails|Voir les e-mails|E-Mails ansehen
+sendTest|Enviar prueba|Send test|Envoyer un test|Test senden
+result|Resultado de la prueba|Test result|Résultat du test|Testergebnis
+active|Reglas activas|Active rules|Règles actives|Aktive Regeln
+testEvent|Prueba|Test|Test|Test
+testMail|Correo de prueba|Test email|E-mail de test|Test-E-Mail
+testNotice|La prueba utiliza los canales activos de esta regla. No afecta a la disponibilidad.|This test uses the rule’s active channels. It does not affect uptime.|Ce test utilise les canaux actifs de la règle et ne modifie pas la disponibilité.|Der Test nutzt die aktiven Kanäle der Regel und beeinflusst die Verfügbarkeit nicht.
+sent|Enviado|Sent|Envoyé|Gesendet
+channelOff|Desconectado|Disconnected|Déconnecté|Getrennt
+noEnabled|Activa la regla y conecta un canal para probarla.|Enable the rule and connect a channel to test it.|Activez la règle et connectez un canal pour la tester.|Aktiviere die Regel und verbinde einen Kanal für den Test.
+recentLog|Últimos avisos|Recent alerts|Alertes récentes|Letzte Meldungen
+fullLog|Ver historial|View history|Voir l’historique|Verlauf anzeigen
+emptyLog|Aquí aparecerán las alertas y pruebas del equipo.|Team alerts and tests will appear here.|Les alertes et les tests de l’équipe apparaîtront ici.|Hier erscheinen Alarme und Tests des Teams.
+connect|Conectar|Connect|Connecter|Verbinden
+connected|Conectado|Connected|Connecté|Verbunden
+disconnect|Desconectar|Disconnect|Déconnecter|Trennen
+destination|Destino|Destination|Destination|Ziel
+channelHelp|Elige los destinos del equipo. Cada regla puede utilizar varios canales.|Choose team destinations. Each rule can use several channels.|Choisissez les destinations de l’équipe. Une règle peut utiliser plusieurs canaux.|Wähle die Ziele für dein Team. Jede Regel kann mehrere Kanäle verwenden.
+schedule|Programar|Schedule|Planifier|Planen
+newWindow|Programar mantenimiento|Schedule maintenance|Planifier une maintenance|Wartung planen
+windowHelp|Durante estas ventanas se siguen haciendo comprobaciones y se silencian los avisos de los monitores seleccionados.|Checks continue during these windows. Alerts for selected monitors are muted.|Les vérifications continuent pendant ces périodes. Les alertes des moniteurs sélectionnés sont suspendues.|Die Prüfungen laufen weiter. Alarme der ausgewählten Monitore werden in diesen Zeitfenstern stummgeschaltet.
+windowTitle|Actualización de la API|API upgrade|Mise à jour de l’API|API-Aktualisierung
+startsAt|Inicio en UTC|Start in UTC|Début en UTC|Beginn in UTC
+mins|Duración en minutos|Duration in minutes|Durée en minutes|Dauer in Minuten
+announce|Anunciar a los suscriptores|Notify subscribers|Prévenir les abonnés|Abonnenten informieren
+stopWindow|Cancelar ventana|Cancel window|Annuler la période|Zeitfenster absagen
+confirmStop|¿Cancelar esta ventana?|Cancel this window?|Annuler cette période ?|Dieses Zeitfenster absagen?
+noWindows|No hay mantenimientos previstos.|No maintenance planned.|Aucune maintenance prévue.|Keine Wartung geplant.
+addServices|Añade un monitor para crear alertas.|Add a monitor to create alerts.|Ajoutez un moniteur pour créer des alertes.|Füge einen Monitor hinzu, um Alarme zu erstellen.
+changes|Gestionar|Manage|Gérer|Verwalten
+noRules|Crea tu primera regla para recibir avisos.|Create your first rule to get alerts.|Créez votre première règle pour recevoir des alertes.|Erstelle deine erste Regel, um Meldungen zu erhalten.
+quiet|Sin avisos|Muted|En sourdine|Stumm
+autoPublic|Para clientes|For customers|Pour les clients|Für Kunden
+serviceList|Servicios|Services|Services|Dienste
+mailbox|Bandeja de prueba|Test inbox|Boîte de test|Testpostfach
+letters|Modelos de correo|Email templates|Modèles d’e-mails|E-Mail-Vorlagen
+audienceTeam|Equipo interno|Internal team|Équipe interne|Internes Team
+audienceSub|Suscriptores|Subscribers|Abonnés|Abonnenten
+desktop|Escritorio|Desktop|Ordinateur|Desktop
+phone|Móvil|Mobile|Mobile|Mobil
+inviteMail|Invitación|Invitation|Invitation|Einladung
+confirmMail|Confirmación|Confirmation|Confirmation|Bestätigung
+confirmTitle|Confirma tu suscripción|Confirm your subscription|Confirmez votre abonnement|Bestätige dein Abonnement
+confirmIt|Confirmar suscripción|Confirm subscription|Confirmer l’abonnement|Abonnement bestätigen
+manageSub|Gestionar suscripción|Manage subscription|Gérer mon abonnement|Abonnement verwalten
+viewBoard|Ver estado|View status|Voir l’état|Status ansehen
+subscribeTitle|Recibe avisos por correo|Get email updates|Recevez des alertes par e-mail|Meldungen per E-Mail
+subscribeLead|Elige los servicios que te interesan. No necesitas una cuenta.|Choose which services to follow. No account needed.|Choisissez les services à suivre. Aucun compte requis.|Wähle die gewünschten Dienste aus. Du benötigst kein Konto.
+subscribeBtn|Enviar confirmación|Send confirmation|Envoyer la confirmation|Bestätigung senden
+events|Cuándo avisarme|When to notify me|Quand me prévenir|Wann benachrichtigen?
+updates|Incidencias y recuperación|Incidents and recovery|Incidents et rétablissements|Vorfälle und Behebung
+planned|Mantenimiento previsto|Planned maintenance|Maintenance prévue|Geplante Wartung
+checkMail|Revisa tu correo|Check your inbox|Consultez votre messagerie|Prüfe dein Postfach
+waitingText|Si la dirección es válida, recibirás un enlace para confirmar o gestionar tu suscripción en|If the address is valid, a confirmation or management link will be sent to|Si l’adresse est valide, vous recevrez un lien de confirmation ou de gestion à l’adresse|Wenn die Adresse gültig ist, erhältst du einen Link zum Bestätigen oder Verwalten unter
+changeAddress|Cambiar dirección|Change address|Changer d’adresse|Adresse ändern
+okTitle|Suscripción confirmada|Subscription confirmed|Abonnement confirmé|Abonnement bestätigt
+okBody|Te avisaremos cuando haya novedades en los servicios que has elegido.|You’ll receive updates about the services you selected.|Vous recevrez les actualités des services sélectionnés.|Du erhältst Meldungen zu den ausgewählten Diensten.
+removeSub|Darme de baja|Unsubscribe|Me désabonner|Abmelden
+cancelTitle|¿Cancelar los avisos?|Stop receiving updates?|Arrêter les alertes ?|Meldungen abbestellen?
+cancelInfo|Dejarás de recibir los avisos de este espacio.|You’ll stop receiving updates for this workspace.|Vous ne recevrez plus les alertes de cet espace.|Du erhältst keine Meldungen mehr für diesen Bereich.
+cancelled|Suscripción cancelada|Unsubscribed|Abonnement résilié|Abonnement beendet
+cancelledInfo|Ya no recibirás correos de esta página de estado.|You’ll no longer receive emails from this status page.|Vous ne recevrez plus les e-mails de cette page d’état.|Du erhältst keine E-Mails mehr von dieser Statusseite.
+needCheck|Elige al menos un servicio y un tipo de aviso.|Select at least one service and one type of update.|Sélectionnez au moins un service et un type d’alerte.|Wähle mindestens einen Dienst und eine Meldungsart.
+noticeLanguage|Idioma del correo|Email language|Langue des e-mails|E-Mail-Sprache
+readOnly|Solo para el equipo|Team only|Équipe uniquement|Nur für das Team
+receipt|Vista previa del correo|Preview email|Aperçu du message|E-Mail-Vorschau
+delivery|Detalle del aviso|Delivery details|Détail de l’envoi|Versanddetails
+msgPreview|Vista previa del correo|Email preview|Aperçu de l’e-mail|E-Mail-Vorschau
+publicOnly|Solo se incluyen los servicios públicos.|Only public services are included.|Seuls les services publics sont inclus.|Nur öffentliche Dienste sind enthalten.
+nameWindow|Nombre del mantenimiento|Maintenance title|Intitulé de la maintenance|Name der Wartung
+cancelAction|Volver|Go back|Retour|Zurück
+filterBy|Filtrar por canal|Filter by channel|Filtrer par canal|Nach Kanal filtern
+recoveryOptions|Recuperación y recordatorios|Recovery and reminders|Rétablissement et rappels|Wiederherstellung und Erinnerungen
+failed|Error de envío|Failed|Échec|Fehlgeschlagen
+queued|En cola|Queued|En attente|Wartend
+historyHint|Consulta el historial para ver el resultado de cada canal.|See the history for each channel’s delivery status.|Consultez l’historique pour voir l’état de chaque envoi.|Der Verlauf zeigt den Versandstatus für jeden Kanal.
+verifiedOnly|Los avisos del equipo llegan a tu correo verificado de KaiCorp Account.|Team alerts go to your verified KaiCorp Account email.|Les alertes sont envoyées à l’adresse vérifiée de votre compte KaiCorp.|Teamalarme gehen an die bestätigte E-Mail-Adresse deines KaiCorp-Kontos.
+mailDisabled|El administrador debe configurar SMTP para activar el correo.|An administrator must configure SMTP to enable email.|Un administrateur doit configurer SMTP pour activer les e-mails.|Ein Administrator muss SMTP für den E-Mail-Versand einrichten.
+secretHint|El destino queda oculto al guardar. Para sustituirlo, escribe el nuevo valor.|The destination is hidden after saving. Enter a new value to replace it.|La destination sera masquée. Saisissez une nouvelle valeur pour la remplacer.|Das Ziel wird nach dem Speichern ausgeblendet. Gib einen neuen Wert ein, um es zu ersetzen.
+telegramHint|Token del bot / ID del chat|Bot token / Chat ID|Jeton du bot / ID du chat|Bot-Token / Chat-ID
+endpoint|URL del webhook HTTPS|HTTPS webhook URL|URL du webhook HTTPS|HTTPS-Webhook-URL
+channelSafety|Los avisos internos incluyen la dirección del monitor. Elige destinos de confianza.|Internal alerts include the monitor address. Use trusted destinations.|Les alertes internes contiennent l’adresse du moniteur. Choisissez des destinations fiables.|Interne Alarme enthalten die Monitoradresse. Verwende vertrauenswürdige Ziele.
+previewHint|Vista previa sin envío. Los enlaces están desactivados.|Preview only. Links are disabled and no messages are sent.|Aperçu sans envoi. Les liens sont désactivés.|Vorschau ohne Versand. Links sind deaktiviert.
+linkExpired|Este enlace ya no es válido. Vuelve a suscribirte para recibir uno nuevo.|This link is no longer valid. Subscribe again to receive a new one.|Ce lien n’est plus valide. Abonnez-vous à nouveau pour en recevoir un autre.|Dieser Link ist nicht mehr gültig. Melde dich erneut an, um einen neuen zu erhalten.
+confirmInfo|Activa los avisos de los servicios que elegiste. Puedes darte de baja desde cualquier aviso.|Activate notifications for your selected services. You can unsubscribe from any update.|Activez les notifications des services choisis. Chaque alerte permet de se désabonner.|Aktiviere Benachrichtigungen für die ausgewählten Dienste. Du kannst dich in jeder Meldung abmelden.
 `
 export const languages = ['es', 'en', 'fr', 'de']
 export const dict = Object.fromEntries(

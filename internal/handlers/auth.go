@@ -37,7 +37,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.cfg.Workspaces {
 		// Only local, reconstructed destinations can survive the OIDC round trip.
-		dest := afterLogin(r.URL.Query().Get("next"), navigationPreferences(r))
+		dest := workspaceEntry(afterLogin(r.URL.Query().Get("next"), navigationPreferences(r)), r.URL.Query())
 		http.SetCookie(w, &http.Cookie{Name: "statusdrop_return", Value: dest, Path: "/auth", MaxAge: 300, Secure: !h.cfg.DevMode, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	}
 	authURL, err := h.auth.GetAuthURL(w)
@@ -106,7 +106,7 @@ func (h *AuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		dest := "/app"
 		if c, err := r.Cookie("statusdrop_return"); err == nil {
 			if u, e := url.Parse(c.Value); e == nil {
-				dest = afterLogin(u.Path, navigationPreferences(&http.Request{URL: u}))
+				dest = workspaceEntry(afterLogin(u.Path, navigationPreferences(&http.Request{URL: u})), u.Query())
 			}
 		}
 		http.SetCookie(w, &http.Cookie{Name: "statusdrop_return", Path: "/auth", MaxAge: -1, Secure: !h.cfg.DevMode, HttpOnly: true, SameSite: http.SameSiteLaxMode})

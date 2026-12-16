@@ -51,17 +51,20 @@ func incident(tx *sql.Tx, action string, c Change, now int64) error {
 }
 
 type Board struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Title    string    `json:"title,omitempty"`
-	Now      int64     `json:"now"`
-	Days     int       `json:"days"`
-	Start    int64     `json:"start"`
-	Step     int64     `json:"step"`
-	Monitors []Service `json:"monitors"`
-	Settings *Settings `json:"settings,omitempty"`
+	Windows       []Slot    `json:"windows,omitempty"`
+	Subscriptions bool      `json:"subscriptions,omitempty"`
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Title         string    `json:"title,omitempty"`
+	Now           int64     `json:"now"`
+	Days          int       `json:"days"`
+	Start         int64     `json:"start"`
+	Step          int64     `json:"step"`
+	Monitors      []Service `json:"monitors"`
+	Settings      *Settings `json:"settings,omitempty"`
 }
 type Settings struct {
+	Alerts      *Alerts  `json:"alerts,omitempty"`
 	Revision    int      `json:"revision"`
 	PublicTitle string   `json:"publicTitle"`
 	TeamTitle   string   `json:"teamTitle"`
@@ -201,6 +204,9 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if err = s.loadAlerts(tx, b, u, audience); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
