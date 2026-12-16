@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.1 — Status navigation (2026-12-16)
+
+- Open the StatusDrop dashboard from the app switcher. Keep System status on
+  the public board for visitors and signed-in users in all four languages.
+
 ## v0.8.0 — OIDC workspaces (2026-12-16)
 
 - Approved users can monitor HTTPS services in isolated workspaces and share

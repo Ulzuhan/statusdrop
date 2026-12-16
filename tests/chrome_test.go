@@ -75,7 +75,9 @@ func TestFamilySwitcherListsEveryToolWithStatusDropCurrent(t *testing.T) {
 	for _, want := range []string{
 		`class="kn-trigger" popoverTarget="kc-app-switcher"`,
 		`<nav id="kc-app-switcher" popover="auto" class="kn-pop" aria-label="Switch apps">`,
-		`<a href="/" aria-current="page">`,
+		`<a href="https://status.kaicorplabs.com/app" class="kc-switcher-link" aria-current="page">`,
+		`<a href="/"><svg`,
+		`</svg>System status</a>`,
 		`<div class="kn-foot"><a href="https://kaicorplabs.com/">`,
 		`<a href="https://account.kaicorplabs.com/">`,
 	} {
