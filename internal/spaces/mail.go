@@ -28,11 +28,14 @@ var translations = func() map[string]map[string]string {
 }()
 
 type Letter struct {
-	Subject string `json:"subject"`
-	Body    string `json:"body"`
-	Text    string `json:"-"`
+	LogoBase64 string `json:"-"`
+	Subject    string `json:"subject"`
+	Body       string `json:"body"`
+	Text       string `json:"-"`
 }
 type content struct {
+	Logo   template.URL
+	Accent string
 	Message
 	T                                                                  map[string]string
 	Heading, Explanation, Action, URL, Manage, Cancel, Foot, Color, At string
@@ -46,6 +49,28 @@ func Render(m Message, origin string) (Letter, error) {
 	base := origin + "/s/" + m.Space + "?lang=" + m.Lang
 	team := origin + "/app?lang=" + m.Lang + "&space=" + m.Space
 	c := content{Message: m, T: t, URL: base, Action: t["viewBoard"], Color: "#08785e", At: time.Unix(m.Created, 0).UTC().Format("2006-01-02 · 15:04 UTC")}
+	var logo string
+	if d := m.Design; d != nil && m.Token != "" {
+		if !hexColor.MatchString(d.Accent) {
+			return Letter{}, ErrInput
+		}
+		c.Accent = d.Accent
+		if d.Logo != "" {
+			// Only the validated PNG payload from page_design can be embedded.
+			if !strings.HasPrefix(d.Logo, pngPrefix) {
+				return Letter{}, ErrInput
+			}
+			if origin == "" {
+				c.Logo = template.URL(d.Logo)
+			} else {
+				c.Logo = template.URL("cid:statusdrop-logo")
+				logo = strings.TrimPrefix(d.Logo, pngPrefix)
+			}
+		}
+		if d.Slug != "" {
+			c.URL = origin + "/s/" + d.Slug + "?lang=" + m.Lang
+		}
+	}
 	if m.Channel != "" && m.Token == "" {
 		c.Foot = t["whyTeam"] + " " + m.Workspace
 		c.URL = team + "&view=alertas"
@@ -121,7 +146,7 @@ func Render(m Message, origin string) (Letter, error) {
 	if m.Monitor != "" && m.Kind != "confirm" && m.Kind != "maint" {
 		subject += " · " + m.Monitor
 	}
-	return Letter{Subject: subject, Body: buf.String(), Text: strings.Join([]string{c.Workspace + " · " + subject, c.Rule, c.Host, c.Explanation, c.At, c.URL}, "\n")}, nil
+	return Letter{LogoBase64: logo, Subject: subject, Body: buf.String(), Text: strings.Join([]string{c.Workspace + " · " + subject, c.Rule, c.Host, c.Explanation, c.At, c.URL}, "\n")}, nil
 }
 
 func (b *Board) Preview(kind, item, lang string) (Letter, error) {
@@ -133,6 +158,10 @@ func (b *Board) Preview(kind, item, lang string) (Letter, error) {
 		m.Channel = "email"
 	} else {
 		m.Token = "preview"
+		if b.Design != nil {
+			m.Design = b.Design
+			m.Workspace = b.Settings.PublicTitle
+		}
 	}
 	var id, ruleID string
 	for _, v := range b.Settings.Alerts.Logs {
@@ -180,7 +209,7 @@ func (b *Board) Preview(kind, item, lang string) (Letter, error) {
 			if m.Monitor != "" {
 				m.Monitor += " · "
 			}
-			m.Monitor += v.Name
+			m.Monitor += b.Design.label(v.ID, v.Name)
 			if kind != "maint" && kind != "confirm" {
 				break
 			}

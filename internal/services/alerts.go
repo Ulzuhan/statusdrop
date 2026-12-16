@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	"net/http"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"os"
 	"strings"
 	"time"
@@ -130,20 +133,56 @@ func (s *WorkspaceSender) email(ctx context.Context, to string, letter spaces.Le
 		return err
 	}
 	_, domain, _ := strings.Cut(s.from, "@")
-	_, err = fmt.Fprintf(w, "From: StatusDrop <%s>\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", s.from, to, mime.QEncoding.Encode("UTF-8", letter.Subject), time.Now().UTC().Format(time.RFC1123Z), uuid.NewString(), domain)
+	_, err = fmt.Fprintf(w, "From: StatusDrop <%s>\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\nMIME-Version: 1.0\r\n", s.from, to, mime.QEncoding.Encode("UTF-8", letter.Subject), time.Now().UTC().Format(time.RFC1123Z), uuid.NewString(), domain)
 	if err != nil {
 		return err
 	}
-	enc := quotedprintable.NewWriter(w)
-	if _, err = enc.Write([]byte(letter.Body)); err != nil {
-		return err
-	}
-	if err = enc.Close(); err != nil {
+	if err = writeLetter(w, letter); err != nil {
 		return err
 	}
 	if err = w.Close(); err != nil {
 		return err
 	}
 	_ = client.Quit()
+	return nil
+}
+
+// Inline images avoid a remote request from the subscriber's mail client.
+func writeLetter(w io.Writer, letter spaces.Letter) error {
+	var related *multipart.Writer
+	var part io.Writer = w
+	if letter.LogoBase64 != "" {
+		related = multipart.NewWriter(w)
+		if _, err := fmt.Fprintf(w, "Content-Type: multipart/related; boundary=\"%s\"\r\n\r\n", related.Boundary()); err != nil {
+			return err
+		}
+		var err error
+		part, err = related.CreatePart(textproto.MIMEHeader{"Content-Type": {"text/html; charset=UTF-8"}, "Content-Transfer-Encoding": {"quoted-printable"}})
+		if err != nil {
+			return err
+		}
+	} else if _, err := io.WriteString(w, "Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"); err != nil {
+		return err
+	}
+	enc := quotedprintable.NewWriter(part)
+	if _, err := enc.Write([]byte(letter.Body)); err != nil {
+		return err
+	}
+	if err := enc.Close(); err != nil {
+		return err
+	}
+	if related != nil {
+		image, err := related.CreatePart(textproto.MIMEHeader{"Content-Type": {"image/png"}, "Content-Transfer-Encoding": {"base64"}, "Content-ID": {"<statusdrop-logo>"}, "Content-Disposition": {"inline"}})
+		if err != nil {
+			return err
+		}
+		for start := 0; start < len(letter.LogoBase64); start += 76 {
+			data := letter.LogoBase64[start:min(start+76, len(letter.LogoBase64))]
+			if _, err := io.WriteString(image, data+"\r\n"); err != nil {
+				return err
+			}
+		}
+		return related.Close()
+	}
 	return nil
 }

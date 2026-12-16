@@ -256,6 +256,9 @@ func TestSubscriberLifecycleAndPrivacy(t *testing.T) {
 	if f.drain("manage")[0].Lang != "de" {
 		t.Fatal("anonymous request overwrote preferences")
 	}
+	// The start is rounded down to a minute. Use the time of the
+	// maintenance action, not the earlier subscription request.
+	f.now = time.Now().Unix()
 	w := f.slot()
 	f.save("maintenance", Change{Slot: &w})
 	m := f.drain("maint")[0]

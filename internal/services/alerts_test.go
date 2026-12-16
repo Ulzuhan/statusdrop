@@ -2,8 +2,13 @@ package services
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/mail"
 
 	"net"
 	"net/http"
@@ -106,5 +111,34 @@ func TestWorkspaceSMTP(t *testing.T) {
 	}
 	if err = sender.email(t.Context(), "bad\ncc:x", spaces.Letter{}); err == nil {
 		t.Fatal("header injection")
+	}
+}
+
+func TestInlineLogo(t *testing.T) {
+	var buf bytes.Buffer
+	mustWrite := writeLetter(&buf, spaces.Letter{Body: "<p>Hello</p>", LogoBase64: "QUJD"})
+	if mustWrite != nil {
+		t.Fatal(mustWrite)
+	}
+	m, e := mail.ReadMessage(&buf)
+	if e != nil {
+		t.Fatal(e)
+	}
+	kind, p, e := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	if e != nil || kind != "multipart/related" {
+		t.Fatal(kind, e)
+	}
+	r := multipart.NewReader(m.Body, p["boundary"])
+	part, e := r.NextPart()
+	if e != nil {
+		t.Fatal(e)
+	}
+	body, e := io.ReadAll(part)
+	if e != nil || string(body) != "<p>Hello</p>" {
+		t.Fatal(e)
+	}
+	part, e = r.NextPart()
+	if e != nil || part.Header.Get("Content-ID") != "<statusdrop-logo>" {
+		t.Fatal(e)
 	}
 }

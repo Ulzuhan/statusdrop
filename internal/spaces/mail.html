@@ -3,7 +3,8 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Heading}}</title></head>
 <body style="margin:0;background:#f1f5fa;color:#15263e;font:15px/1.55 Arial,sans-serif">
 <div style="background:white;max-width:560px;margin:0 auto;border-radius:14px;overflow:hidden;overflow-wrap:anywhere">
- <div style="background:#111e30;padding:19px 6%;font-size:16px;color:white"><span style="float:right;color:#65e9c1;font-weight:bold;font-size:14px">∿ StatusDrop</span><strong>{{.Workspace}}</strong></div>
+ {{if .Accent}}<div style="height:5px;background:{{.Accent}}"></div>{{end}}
+ <div style="background:#111e30;padding:19px 6%;font-size:16px;color:white"><span style="float:right;color:#65e9c1;font-weight:bold;font-size:14px">∿ StatusDrop</span>{{if .Logo}}<img width="38" height="38" alt="" src="{{.Logo}}" style="vertical-align:middle;margin-right:10px;border-radius:9px">{{end}}<strong>{{.Workspace}}</strong></div>
  <div style="padding:24px 6% 28px">
  <div style="font:12px monospace;color:{{.Color}}">● &nbsp;{{.At}}</div>
  <h1 style="font-size:24px;line-height:1.18;letter-spacing:-.6px;margin:13px 0">{{.Heading}}</h1>

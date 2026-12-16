@@ -125,6 +125,7 @@ func (s *Store) processSamples() error {
 }
 
 type Message struct {
+	Design                                                                                 *Design
 	Channel, Destination, Kind, Lang, Space, Workspace, Monitor, Host, Rule, Detail, Token string
 	Created                                                                                int64
 }
@@ -168,6 +169,16 @@ func (s *Store) prepare(tx *sql.Tx, seq, now int64) (Message, error) {
 		}
 	}
 	if recipient != "" {
+		m.Design, err = loadDesign(tx, m.Space)
+		if err != nil {
+			return m, err
+		}
+		if m.Design != nil {
+			if err = tx.QueryRow("SELECT public_title FROM space WHERE id=?", m.Space).Scan(&m.Workspace); err != nil {
+				return m, err
+			}
+			m.Monitor = m.Design.label(mid, m.Monitor)
+		}
 		var raw string
 		var confirmed, requested int64
 		err = tx.QueryRow("SELECT email,prefs,confirmed,requested FROM subscriber WHERE id=? AND space_id=?", recipient, m.Space).Scan(&m.Destination, &raw, &confirmed, &requested)
@@ -219,7 +230,7 @@ func (s *Store) prepare(tx *sql.Tx, seq, now int64) (Message, error) {
 			for _, id := range ids {
 				var name string
 				if slices.Contains(p.IDs, id) && tx.QueryRow("SELECT name FROM monitor JOIN scope ON monitor_id=id WHERE space_id=? AND id=? AND published=1", m.Space, id).Scan(&name) == nil {
-					names = append(names, name)
+					names = append(names, m.Design.label(id, name))
 				}
 			}
 			if len(names) == 0 {

@@ -44,7 +44,7 @@ func workspaceEntry(path string, q url.Values) string {
 		v.Set("space", id.String())
 	}
 	switch q.Get("view") {
-	case "alertas", "correos":
+	case "alertas", "correos", "editor":
 		v.Set("view", q.Get("view"))
 	}
 	u.RawQuery = v.Encode()
@@ -79,7 +79,7 @@ func (h *Handler) workspaceShell(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, workspaceEntry(html.UnescapeString(p.path("/auth/login")), r.URL.Query()), http.StatusSeeOther)
 			return
 		}
-	} else if uuid.Validate(chi.URLParam(r, "id")) != nil {
+	} else if uuid.Validate(chi.URLParam(r, "id")) != nil && !(strings.HasPrefix(r.URL.Path, "/s/") && spaces.ValidSlug(chi.URLParam(r, "id"))) {
 		http.NotFound(w, r)
 		return
 	}
@@ -114,7 +114,7 @@ func spaceError(w http.ResponseWriter, err error) {
 		writeError(w, 404, "denied", "Unavailable")
 	case errors.Is(err, spaces.ErrConflict):
 		writeError(w, 409, "conflict", "Refresh and retry")
-	case errors.Is(err, spaces.ErrInput), errors.Is(err, spaces.ErrPublish), errors.Is(err, spaces.ErrLimit):
+	case errors.Is(err, spaces.ErrSlug), errors.Is(err, spaces.ErrInput), errors.Is(err, spaces.ErrPublish), errors.Is(err, spaces.ErrLimit):
 		writeError(w, 422, err.Error(), "Invalid request")
 	default:
 		writeError(w, 500, "failure", "Unavailable")
@@ -126,7 +126,13 @@ func spaceJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		writeError(w, 415, "invalid", "Expected JSON")
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
+	limit := int64(16384)
+	if action := chi.URLParam(r, "action"); action == "design" || action == "design-preview" {
+		if _, ok := v.(*spaces.Change); ok {
+			limit = 360 << 10
+		}
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if dec.Decode(v) != nil || dec.Decode(&struct{}{}) != io.EOF {
 		spaceError(w, spaces.ErrInput)
@@ -179,7 +185,7 @@ func (h *Handler) workspaceBoard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
-	if days == 0 {
+	if days == 0 && (audience != "public" || r.URL.Query().Get("days") != "") {
 		days = 30
 	}
 	b, err := h.spaces.Snapshot(user, chi.URLParam(r, "id"), audience, days)
@@ -214,6 +220,15 @@ func (h *Handler) workspaceChange(w http.ResponseWriter, r *http.Request) {
 	}
 	var c spaces.Change
 	if !spaceJSON(w, r, &c) {
+		return
+	}
+	if chi.URLParam(r, "action") == "design-preview" {
+		letter, err := h.spaces.DesignPreview(user, chi.URLParam(r, "id"), c)
+		if err != nil {
+			spaceError(w, err)
+			return
+		}
+		writeJSON(w, 200, letter)
 		return
 	}
 	if err := h.spaces.Change(user, chi.URLParam(r, "id"), chi.URLParam(r, "action"), c); err != nil {
@@ -276,7 +291,7 @@ func (h *Handler) workspaceFeed(w http.ResponseWriter, r *http.Request) {
 	rss.Version = "2.0"
 	rss.Title = b.Name
 	rss.Description = b.Title
-	rss.Link = h.cfg.PublicURL + "/s/" + b.ID
+	rss.Link = h.cfg.PublicURL + b.PublicPath()
 	for _, m := range b.Monitors {
 		for _, i := range m.Issues {
 			item := feedItem{Title: m.Name + " · " + i.Title, Link: rss.Link, Date: time.Unix(i.Opened, 0).UTC().Format(time.RFC1123Z), Description: i.Title}

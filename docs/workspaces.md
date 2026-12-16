@@ -41,6 +41,15 @@ The original prober keeps its private-target setting, hook and deployment file. 
 - `POST /api/spaces/{space}/{action}` accepts `monitor`, `pause`, `resume`, `incident`, `update`, `resolve`, `rename`, `page`, `invite`, `accept` and `remove`. Mutations require a session, same-origin protection, JSON, and `X-StatusDrop: 1`. Owner changes include the current settings revision. A stale edit returns 409. Newly public services require explicit confirmation.
 - Display options are `lang=en|es|fr|de` and `kc_theme=system|dark|light`. Labels and timestamps are localized. User-entered names, titles and updates keep their original text.
 
+## Public page editor
+
+Owners open **Status pages → Customize** or `/app?view=editor&space={uuid}`. The editor uses the same monitors, incident records and maintenance windows as the public reader. Changes stay in the current tab until saved. The first save activates the new reader for that space. Spaces without a saved design retain the previous reader. The team page keeps separate titles, permissions and selections.
+
+- `POST /api/spaces/{uuid}/design` accepts `revision`, `name`, `selected`, `confirm` and `design`. The server saves the public selection, title, ordered groups and appearance in one transaction. Making a service public requires confirmation. A stale revision returns 409. An invalid or occupied alias returns 422. The companion SQLite database gains a `page_design` table. Existing measurements and grants stay in place.
+- `POST /api/spaces/{uuid}/design-preview` accepts the draft and a language with `id` set to `confirm`, `down` or `up`. It renders a sample email without saving the draft or contacting SMTP. Both actions allow a 360 KiB body. The editor accepts PNG, JPEG and WebP files up to 2 MiB. The server decodes and re-encodes a PNG up to 240 × 240 pixels. Subscriber messages embed the logo inline. Internal notifications retain technical names.
+- A design supports up to six ordered groups, public service names, a color, an optional illustrated cover and light, dark or automatic appearance. The history period defaults to 7, 30 or 90 days. Hiding past incidents keeps open incidents visible. Disabling new signups preserves existing subscriptions and management links. Unpublishing a service stops public delivery for that service.
+- Optional public aliases use 3–48 lowercase ASCII letters, digits and single internal hyphens. UUIDs are reserved. Both `/s/{alias}` and `/s/{uuid}` work, including their RSS feeds. Changing the alias releases the previous one. Share the UUID for a permanent link. Confirmation and management links always use the UUID. The custom domain switch illustrates an address in the editor only. It has no effect on DNS, routing or mail.
+
 ## Workspace alerts
 
 Open `/app?view=alertas` to configure rules and `/app?view=correos` to preview the HTML produced by the delivery renderer. Preview links are inactive. Choose `lang` for the interface and set the delivery language separately on each channel or subscription.

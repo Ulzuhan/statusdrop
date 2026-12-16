@@ -46,6 +46,13 @@ func (s *Store) Subscription(space, action string, c Subscription) (*Subscriptio
 		}
 	}
 	if action == "subscribe" {
+		d, err := loadDesign(tx, space)
+		if err != nil {
+			return nil, err
+		}
+		if d != nil && !d.Updates {
+			return nil, ErrDenied
+		}
 		email := strings.ToLower(strings.TrimSpace(c.Email))
 		parsed, err := mail.ParseAddress(email)
 		if err != nil || parsed.Address != email || !valid(email, 254) {
