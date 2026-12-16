@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.11.0 — Custom domain requests (2026-12-16)
+
+- Workspace owners can preview a branded address and prepare a quote request
+  in English, Spanish, French or German. The owner sends the email.
+- Operators can offer requests with a single contact address. This mode
+  requires no provider credentials, charges, DNS changes or schema changes.
+  Existing status links, subscribers and history stay in place.
+- Technical setup is disabled by default and requires an isolated listener
+  and explicit workspace and hostname approval. See the
+  [custom domain guide](docs/custom-domains.md).
+
 ## v0.10.0 — Public page editor (2026-12-16)
 
 - Customize the public page with a logo, colors, an illustrated cover and
