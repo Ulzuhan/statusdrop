@@ -64,7 +64,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = db.Exec(schema + alertSchema); err != nil {
+	if _, err = db.Exec(schema + alertSchema + designSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -157,6 +157,7 @@ func (s *Store) Create(u User, name string, personal bool) (string, error) {
 // IDs in a mutation are untrusted. All changes, including the revision check,
 // run under the same immediate transaction as the ownership check.
 type Change struct {
+	Design   *Design  `json:"design"`
 	Rule     *Rule    `json:"rule"`
 	Slot     *Slot    `json:"slot"`
 	Channel  *Channel `json:"channel"`
@@ -224,6 +225,8 @@ func (s *Store) Change(u User, id, action string, c Change) error {
 		}
 	case "rule", "rule-delete", "channel", "maintenance", "maintenance-delete", "test":
 		err = s.changeAlert(tx, id, u, action, c, now)
+	case "design":
+		err = saveDesign(tx, id, c)
 	case "page":
 		err = savePage(tx, id, c)
 	case "rename":

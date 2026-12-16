@@ -1,3 +1,6 @@
+import { PageEditor, PublicPage } from './design/editor.jsx'
+import { artwork } from './design/art.js'
+import { translator } from './design/copy.js'
 import { useEffect, useState, useRef, useId } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -239,7 +242,7 @@ const root = document.querySelector('#app'),
   t = dict[l]
 const entryURL = new URL(location.href)
 const entryView = entryURL.searchParams.get('view')
-if (location.pathname === '/app' && ['alertas', 'correos'].includes(entryView)) {
+if (location.pathname === '/app' && ['alertas', 'correos', 'editor'].includes(entryView)) {
   entryURL.hash = '/' + entryView
   entryURL.searchParams.delete('view')
   history.replaceState(null, '', entryURL)
@@ -249,9 +252,18 @@ const prefs = '?lang=' + l + '&kc_theme=' + theme
 document.querySelectorAll('.kn-languages a,.kn-theme a').forEach((a) =>
   a.addEventListener('click', () => {
     a.hash = location.hash
+    if (location.hash === '#/editor') {
+      const id = new URL(location.href).searchParams.get('space')
+      if (id) {
+        const u = new URL(a.href)
+        u.searchParams.set('space', id)
+        a.href = u.href
+      }
+    }
   }),
 )
 const signIn = '/auth/login' + prefs + '&next=' + encodeURIComponent(location.pathname)
+const urlFor = (b, mode) => publicURL(mode === 'public' ? b.design?.slug || b.id : b.id, mode)
 const publicURL = (id, mode) => (mode === 'public' ? '/s/' : '/team/') + id + prefs
 const when = (ts, time = true) =>
   !ts
@@ -340,6 +352,13 @@ function useResource(url, version = 0, period = 30000) {
       window.removeEventListener('pageshow', refresh)
     }
   }, [url, version, period])
+  // Keep the reader mounted while fetching another period of the same public page.
+  if (
+    result.value?.design &&
+    url.startsWith('/api/boards/public/') &&
+    result.url.split('?')[0] === url.split('?')[0]
+  )
+    return result
   return result.url === url ? result : {}
 }
 function Avatar({ name }) {
@@ -655,15 +674,16 @@ function Reader() {
   const [stage, token = ''] = useHash()
   const [, route, id] = location.pathname.split('/'),
     team = route === 'team'
-  const [days, range] = useState(30),
+  const [override, range] = useState(0),
     [selected, expand] = useState(''),
     [share, open] = useState('')
   const { value: b, error } = useResource(
-    '/api/boards/' + (team ? 'team' : 'public') + '/' + id + '?days=' + days,
+    '/api/boards/' + (team ? 'team' : 'public') + '/' + id + (override ? '?days=' + override : ''),
   )
+  const days = override || b?.days || 30
   const title = b?.title || (team ? t.personalTitle : t.publicTitle)
   useEffect(() => {
-    document.title = b ? b.name + ' · ' + title : 'StatusDrop'
+    document.title = b ? b.name + ' · ' + (b.design ? 'StatusDrop' : title) : 'StatusDrop'
   }, [title, b?.name])
   const q = (lang, mode) => '?lang=' + lang + '&kc_theme=' + mode
   const prefsBar = (
@@ -689,7 +709,8 @@ function Reader() {
           href={
             q(
               l,
-              theme === 'light' || (theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches)
+              theme === 'light' ||
+                (theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches)
                 ? 'dark'
                 : 'light',
             ) + location.hash
@@ -704,6 +725,7 @@ function Reader() {
   if (
     !team &&
     ['subscribe', 'confirm', 'manage', 'ok', 'cancel', 'cancelled'].includes(stage) &&
+    (stage !== 'subscribe' || b?.subscriptions) &&
     (b || (error === 'denied' && stage !== 'subscribe'))
   )
     return (
@@ -714,11 +736,13 @@ function Reader() {
           token,
           t,
           l,
-          Mark,
+          Mark: b?.design?.logo
+            ? () => <img src={b.design.logo} alt="" width="34" height="34" style={{ borderRadius: 9 }} />
+            : Mark,
           Logo,
           prefs: prefsBar,
           api,
-          space: id,
+          space: b?.id || id,
           visible: b?.monitors || [],
           ServiceIcon,
           name: b?.name || 'StatusDrop',
@@ -732,6 +756,7 @@ function Reader() {
         {error ? <Gate error={error} /> : <Loading />}
       </>
     )
+  if (!team && b.design) return <PublicPage b={b} range={range} lang={l} base={t} />
   const items = b.monitors,
     { warn, off, label } = overall(items),
     issues = services(b),
@@ -917,7 +942,7 @@ function Details({ b, m, edit, close }) {
             </>
           )}
           {pages.map(([k, key, I]) => (
-            <a key={k} href={publicURL(b.id, k)} target="_blank" rel="noopener">
+            <a key={k} href={urlFor(b, k)} target="_blank" rel="noopener">
               <I />
               {t[key]}
               <ArrowUpRight />
@@ -964,7 +989,7 @@ function Editor({ b, dialog, edit, close, commit }) {
     [ack, confirm] = useState(false)
   const mustConfirm = page && m === 'public' && ids.some((id) => !b.settings.public.includes(id))
   if (k === 'detail') return <Details b={b} m={m} edit={edit} close={close} />
-  if (k === 'share') return <Share url={location.origin + publicURL(b.id, m)} close={close} />
+  if (k === 'share') return <Share url={location.origin + urlFor(b, m)} close={close} />
   const title = {
     monitor: m ? t.editMon : t.add,
     page: t.editPage,
@@ -1155,30 +1180,53 @@ function Pages({ b, edit }) {
   return (
     <div className="pagePairs">
       {previews.map(([k, key, I], index) => {
+        const design = index ? null : b.design
+        const items = design?.groups.flatMap((g) => g.items || []) || []
         const list = b.monitors.filter((m) => b.settings[k].includes(m.id))
+        if (design) {
+          const order = new Map(items.map((v, i) => [v.id, i]))
+          list.sort((a, b) => (order.get(a.id) ?? -1) - (order.get(b.id) ?? -1))
+        }
         const { warn, off, label } = overall(list),
-          path = publicURL(b.id, k)
+          path = urlFor(b, k)
         return (
           <section key={k} className="surface pageCard">
             <button
               onClick={() =>
-                index || list.length ? window.open(path, '_blank', 'noopener') : edit('page', k)
+                index || list.length ? window.open(path, '_blank', 'noopener') : (location.hash = '/editor')
               }
               className="miniPage"
               aria-label={t.view + ' · ' + t[key]}
             >
               <div className="miniWindow">
                 <span>
-                  <Mark />
-                  {b.name}
+                  {design?.logo ? (
+                    <img alt="" width="20" height="20" style={{ borderRadius: 6 }} src={design.logo} />
+                  ) : (
+                    <Mark />
+                  )}
+                  {design ? pageTitle(b, k) : b.name}
                 </span>
-                <div>
-                  <b>{label}</b>
-                  <Pulse warn={warn} off={off} />
+                <div
+                  style={
+                    design?.banner
+                      ? {
+                          backgroundImage:
+                            'linear-gradient(90deg,#09122bed,transparent),' + artwork(design.cover),
+                          backgroundSize: 'cover',
+                          backgroundPosition: 'center 48%',
+                          margin: '9px 0',
+                          borderRadius: 8,
+                        }
+                      : undefined
+                  }
+                >
+                  <b style={design?.banner ? { color: 'white', padding: '13px' } : undefined}>{label}</b>
+                  {!design?.banner && <Pulse warn={warn} off={off} />}
                 </div>
                 {list.slice(0, 3).map((m) => (
                   <div className="miniRow" key={m.id}>
-                    <span>{m.name}</span>
+                    <span>{items.find((i) => i.id === m.id)?.name || m.name}</span>
                     <History m={m} b={b} />
                   </div>
                 ))}
@@ -1193,10 +1241,18 @@ function Pages({ b, edit }) {
               <h2>{pageTitle(b, k)}</h2>
               <p>{index ? t.restricted : t.everyone}</p>
               <div className="rowActions">
-                <button className="primary" onClick={() => edit('page', k)}>
-                  <Pencil />
-                  {t.edit}
-                </button>
+                {!index && (
+                  <a className="primary" href="#/editor">
+                    <Pencil />
+                    {translator(l)('customize')}
+                  </a>
+                )}
+                {!!index && (
+                  <button className="primary" onClick={() => edit('page', k)}>
+                    <Pencil />
+                    {t.edit}
+                  </button>
+                )}
                 {(index || list.length > 0) && (
                   <>
                     <a className="secondary" href={path} target="_blank" rel="noopener">
@@ -1294,7 +1350,9 @@ function Monitors({ b, edit }) {
           <State m={m} />
           <History b={b} m={m} />
           <span className="rate">{ratio(m)}</span>
-          <span className={cx('ms', state(m) === 'degraded' && 'warning')}>{m.active ? ms(m.p95) : '—'}</span>
+          <span className={cx('ms', state(m) === 'degraded' && 'warning')}>
+            {m.active ? ms(m.p95) : '—'}
+          </span>
           <ChevronRight className="rowEnd" size={17} />
         </button>
       ))}
@@ -1377,7 +1435,9 @@ function Popup({ children, icon, label, kind, cls = 'icon' }) {
   )
 }
 const routeKey = () =>
-  [...nav, ['correos', 'inbox', Inbox]].find(([key]) => key === location.hash.split('/')[1]) || nav[0]
+  [...nav, ['editor', 'pages', PanelTop], ['correos', 'inbox', Inbox]].find(
+    ([key]) => key === location.hash.split('/')[1],
+  ) || nav[0]
 function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
   const [view, page] = useState(routeKey)
   const [, ...parts] = useHash()
@@ -1390,7 +1450,7 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
   const [route, key] = view
   const rootPath = '/api/spaces/' + selected.id
   const { value: b, error } = useResource(
-    rootPath + '?days=' + scope,
+    rootPath + '?days=' + (route === 'editor' ? 90 : scope),
     version,
     route === 'alertas' ? 4500 : 30000,
   )
@@ -1472,7 +1532,7 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
   const goAlert = (page, sub = '') => {
     if (page === 'publica') {
       if (cfg.public.length) {
-        location.assign(publicURL(b.id, 'public'))
+        location.assign(urlFor(b, 'public'))
         return
       }
       page = 'paginas'
@@ -1618,8 +1678,8 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
           <Inbox />
           {t.inbox}
         </a>
-        {cfg.public.length > 0 && b.subscriptions && (
-          <a className="nav" href={publicURL(b.id, 'public') + '#/subscribe'} target="_blank" rel="noopener">
+        {cfg.public.length > 0 && b.subscriptions && b.design?.updates !== false && (
+          <a className="nav" href={urlFor(b, 'public') + '#/subscribe'} target="_blank" rel="noopener">
             <MailCheck />
             {t.subscriber}
             <ArrowUpRight className="endIcon" />
@@ -1629,7 +1689,7 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
           <a
             key={r}
             className="nav"
-            href={r === 'public' && !cfg.public.length ? '#/paginas' : publicURL(b.id, r)}
+            href={r === 'public' && !cfg.public.length ? '#/paginas' : urlFor(b, r)}
             target={r === 'public' && !cfg.public.length ? undefined : '_blank'}
             rel="noopener"
           >
@@ -1654,6 +1714,22 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
       {t.add}
     </button>
   )
+  if (route === 'editor')
+    return (
+      <>
+        {createPortal(profile, document.getElementById('profile'))}
+        <PageEditor
+          b={b}
+          base={t}
+          lang={l}
+          api={api}
+          spaces={info.spaces.filter((s) => s.role === 'owner')}
+          changeSpace={changeSpace}
+          refresh={refresh}
+          theme={theme}
+        />
+      </>
+    )
   const listMode = route === 'resumen' || route === 'monitores'
   return (
     <>
@@ -1785,7 +1861,9 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
           </div>
         </main>
       </div>
-      {dialog && <Editor key={dialog.kind} dialog={dialog} b={b} edit={edit} close={close} commit={commit} />}
+      {dialog && (
+        <Editor key={dialog.kind} dialog={dialog} b={b} edit={edit} close={close} commit={commit} />
+      )}
       {note && (
         <div className="toast" role="status">
           <Check />
@@ -1824,7 +1902,7 @@ function App() {
   const changeSpace = (value) => {
     select(value)
     const url = new URL(location.href)
-    url.searchParams.delete('space')
+    url.searchParams.set('space', value)
     history.replaceState(null, '', url)
     try {
       sessionStorage.setItem('sd:' + auth.user_id, value)

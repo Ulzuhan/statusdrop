@@ -51,6 +51,7 @@ func incident(tx *sql.Tx, action string, c Change, now int64) error {
 }
 
 type Board struct {
+	Design        *Design   `json:"design,omitempty"`
 	Windows       []Slot    `json:"windows,omitempty"`
 	Subscriptions bool      `json:"subscriptions,omitempty"`
 	ID            string    `json:"id"`
@@ -107,19 +108,10 @@ type Issue struct {
 // Reader views share the same data projections, with neither targets nor
 // check errors. All queries use the IDs selected by the authorised view.
 func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) {
-	if days != 1 && days != 7 && days != 30 && days != 90 {
+	if days != 1 && days != 7 && days != 30 && days != 90 && !(audience == "public" && days == 0) {
 		return nil, ErrInput
 	}
-	b := &Board{ID: id, Now: time.Now().Unix(), Days: days, Monitors: []Service{}}
-	size := days
-	if days == 1 {
-		size = 48
-		b.Step = 1800
-		b.Start = b.Now - 86400 + 1
-	} else {
-		b.Step = 86400
-		b.Start = (b.Now/86400 - int64(days) + 1) * 86400
-	}
+	b := &Board{Now: time.Now().Unix(), Monitors: []Service{}}
 	var owner string
 	cfg := Settings{Members: []Member{}, Public: []string{}, Team: []string{}}
 	// Keep the selection and ACL in one short transaction. History scans run
@@ -129,6 +121,15 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 		return nil, err
 	}
 	defer tx.Rollback()
+	if audience == "public" && ValidSlug(id) {
+		if err = tx.QueryRow("SELECT space_id FROM page_design WHERE slug=?", id).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrDenied
+			}
+			return nil, err
+		}
+	}
+	b.ID = id
 	if err = tx.QueryRow("SELECT owner,name,public_title,team_title,revision FROM space WHERE id=?", id).Scan(&owner, &b.Name, &cfg.PublicTitle, &cfg.TeamTitle, &cfg.Revision); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrDenied
@@ -175,6 +176,28 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 		b.Title = cfg.PublicTitle
 	default:
 		return nil, ErrInput
+	}
+	if audience != "team" {
+		b.Design, err = loadDesign(tx, id)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if days == 0 {
+		days = 30
+		if b.Design != nil {
+			days = b.Design.Days
+		}
+	}
+	b.Days = days
+	size := days
+	if days == 1 {
+		size = 48
+		b.Step = 1800
+		b.Start = b.Now - 86400 + 1
+	} else {
+		b.Step = 86400
+		b.Start = (b.Now/86400 - int64(days) + 1) * 86400
 	}
 	rows, err := tx.Query(`SELECT m.id,m.name,m.active,m.target,m.interval_s,s.published,s.shared FROM scope s JOIN monitor m ON s.monitor_id=m.id WHERE s.space_id=?`+filter+" ORDER BY m.created_at,m.rowid", id)
 	if err != nil {
@@ -250,6 +273,9 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 			}
 			m.Issues = append(m.Issues, issue)
 		}
+	}
+	if audience == "public" {
+		b.projectPublic()
 	}
 	return b, nil
 }

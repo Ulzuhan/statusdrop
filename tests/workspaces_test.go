@@ -137,6 +137,19 @@ func TestWorkspaceHTTP(t *testing.T) {
 	if r.Code != 403 {
 		t.Fatal(r.Code)
 	}
+	design := fmt.Sprintf(`{"id":"confirm","revision":5,"name":"Public page","lang":"es","selected":["%s"],"design":{"slug":"public-page","theme":"dark","accent":"#abcdef","cover":"orbit","days":7,"groups":[{"name":"Services","items":[{"id":"%s","name":"Example"}]}]}}`, mid, mid)
+	call("", path+"/design", design, 401)
+	call(cookie, path+"/design-preview", design, 200)
+	call(cookie, path+"/design", design, 204)
+	call(cookie, path+"/design", design, 409)
+	call(cookie, path+"/design-preview", design, 409)
+	call("", "/s/public-page", "", 200)
+	call("", "/team/public-page", "", 404)
+	call("", "/s/public-page/feed.xml", "", 200)
+	short := call("", "/api/boards/public/public-page", "", 200)
+	if !strings.Contains(short, `"days":7`) || !strings.Contains(short, "Example") || strings.Contains(short, "hidden") {
+		t.Fatal("unexpected public design")
+	}
 	fp.mu.Lock()
 	fp.groups = nil
 	fp.mu.Unlock()
