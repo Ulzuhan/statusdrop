@@ -83,6 +83,7 @@ func main() {
 		cfg.FailThreshold, cfg.OKThreshold, cfg.RetentionDays)
 	prober.SetAllowPrivateTargets(cfg.AllowPrivateTargets)
 	prober.SetNotifier(notifier)
+	prober.SetDeploymentFile(cfg.DBPath + ".deployments.json")
 	go func() {
 		defer close(proberDone)
 		prober.Start(proberCtx)
