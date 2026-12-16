@@ -31,6 +31,12 @@ The existing database at `STATUSDROP_DB_PATH` retains installation monitors, dep
 
 The original prober keeps its private-target setting, hook and deployment file. The separate user prober always uses the restricted dialer with no installation webhook. User monitors require a public HTTPS hostname on port 443 without credentials, query parameters or fragments. Limits are 20 monitors and 50 readers or pending invitations per workspace, one personal workspace and five additional workspaces per owner. Probe frequency is 30 to 3600 seconds. Pausing and unpublishing preserve recorded measurements. Manual incidents require manual resolution.
 
+The signed-in workspace list returns the current limits for named workspaces,
+monitors, readers and invitation emails per 24 hours. Paused monitors count
+toward the limit. An active monitor with no sample for three expected
+intervals carries `stale: true`. This flag does not create incidents or
+alerts. The check interval and target remain private to the owner.
+
 ## HTTP interface
 
 - `/app` requires a live OIDC session. `/?sso=1` enters this dashboard when enabled. The profile menu links administrators to `/admin`.

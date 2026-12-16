@@ -1,3 +1,4 @@
+import { monitorState as state, coverage, intervals, monitorTarget } from './monitors.js'
 import { Domains } from './domains/panel.jsx'
 import { translator as domainText } from './domains/copy.js'
 import { PageEditor, PublicPage } from './design/editor.jsx'
@@ -189,7 +190,8 @@ function Summary({ items }) {
   const bad = items.filter((m) => state(m) === 'degraded').length
   const held = items.filter((m) => !m.active).length,
     none = items.filter((m) => state(m) === 'noData').length,
-    ok = items.length - bad - held - none
+    stale = items.filter((m) => state(m) === 'stale').length,
+    ok = items.length - bad - held - none - stale
   const slices = items.length
   const total = slices * Math.ceil(72 / slices)
   return (
@@ -225,7 +227,8 @@ function Summary({ items }) {
             [t.good, ok, 'ok'],
             [t.degr, bad, 'hot'],
             ...(held ? [[t.paused, held, 'off']] : []),
-            ...(none || !held ? [[t.noData, none, 'off']] : []),
+            ...(stale ? [[t.stale, stale, 'off']] : []),
+            ...(none || (!held && !stale) ? [[t.noData, none, 'off']] : []),
           ].map(([k, v, cls]) => (
             <div key={k}>
               <Dot kind={cls} />
@@ -286,26 +289,11 @@ const ratio = ({ up, down }) =>
         maximumFractionDigits: 2,
       })
 const ms = (v) => (v >= 0 ? v + ' ms' : '—')
-const state = (m) =>
-  !m.active ? 'paused' : m.issues.some((x) => !x.closed) ? 'degraded' : !m.last ? 'noData' : 'healthy'
 const services = (b) =>
   b.monitors.flatMap((m) => m.issues.map((x) => ({ ...x, service: m }))).sort((a, b) => b.opened - a.opened)
 function overall(list) {
-  const warn = list.some((m) => m.issues.some((i) => !i.closed))
-  const off = !list.length || list.some((m) => !m.active || !m.last)
-  return {
-    warn,
-    off,
-    label: warn
-      ? t.partial
-      : !list.length
-        ? t.emptyPage
-        : list.every((m) => !m.last)
-          ? t.noChecks
-          : off
-            ? t.partialPause
-            : t.ready,
-  }
+  const key = coverage(list)
+  return { warn: key === 'partial', off: key !== 'ready' && key !== 'partial', label: t[key] }
 }
 async function api(url, body, signal) {
   const response = await fetch(url, {
@@ -971,6 +959,7 @@ function Details({ b, m, edit, close }) {
           </div>
         ))}
         {!m.last && <p>{t.noChecks}</p>}
+        {m.stale && <p>{t.staleHint}</p>}
       </div>
       <div className="bottomBar">
         <button className="secondary" onClick={() => edit(m.active ? 'pause' : 'resume', m)}>
@@ -985,7 +974,7 @@ function Details({ b, m, edit, close }) {
     </Sheet>
   )
 }
-function Editor({ b, dialog, edit, close, commit }) {
+function Editor({ b, info, dialog, edit, close, commit }) {
   const { kind: k, item: m, revision } = dialog
   const [error, fail] = useState(''),
     [busy, setBusy] = useState(false)
@@ -995,7 +984,8 @@ function Editor({ b, dialog, edit, close, commit }) {
   const [ids, setIDs] = useState(page ? b.settings[m] : []),
     [ack, confirm] = useState(false)
   const mustConfirm = page && m === 'public' && ids.some((id) => !b.settings.public.includes(id))
-  if (k === 'detail') return <Details b={b} m={m} edit={edit} close={close} />
+  if (k === 'detail')
+    return <Details b={b} m={b.monitors.find((item) => item.id === m.id) || m} edit={edit} close={close} />
   if (k === 'share') return <Share url={location.origin + urlFor(b, m)} close={close} />
   const title = {
     monitor: m ? t.editMon : t.add,
@@ -1011,6 +1001,38 @@ function Editor({ b, dialog, edit, close, commit }) {
     resume: t.resume,
     accept: t.join,
   }[k]
+  const { limits } = info
+  let usage
+  if (mon && !m) usage = [t.monitors, b.monitors.length, limits?.monitors, t.fullMonitors]
+  if (k === 'space')
+    usage = [
+      t.teamSpaces,
+      info.spaces.filter((s) => s.role === 'owner' && !s.personal).length,
+      limits?.teamSpaces,
+      t.fullSpaces,
+    ]
+  if (k === 'invite') usage = [t.readerSlots, b.settings.members.length, limits?.readers, t.fullReaders]
+  const capacity = usage?.[2] ? (
+    <div className="capacity">
+      <span>{usage[0]}</span>
+      <b>
+        {usage[1]} / {usage[2]}
+      </b>
+    </div>
+  ) : null
+  if (capacity && usage[1] >= usage[2]) {
+    return (
+      <Sheet close={close} title={title} small>
+        {capacity}
+        <p>{usage[3]}</p>
+        <div className="bottomBar">
+          <button className="primary" onClick={close}>
+            {t.close}
+          </button>
+        </div>
+      </Sheet>
+    )
+  }
   async function submit(e) {
     e.preventDefault()
     if (busy || (mustConfirm && !ack)) return
@@ -1019,19 +1041,43 @@ function Editor({ b, dialog, edit, close, commit }) {
     if (m?.id) payload.id = m.id
     for (const field of ['target', 'name', 'email', 'id'])
       if (data.has(field)) payload[field] = data.get(field).trim()
-    if (mon) payload.interval = Number(data.get('interval'))
+    function invalid(field, message) {
+      fail(message)
+      e.currentTarget.elements.namedItem(field).focus()
+    }
+    if (mon) {
+      if (!payload.name) return invalid('name', t.invalidData)
+      if (
+        b.monitors.some((x) => x.id !== payload.id && x.name.toLowerCase() === payload.name.toLowerCase())
+      )
+        return invalid('name', t.duplicateMonitor)
+      if (payload.target !== m?.target) payload.target = monitorTarget(payload.target)
+      if (!payload.target) return invalid('target', t.badTarget)
+      payload.interval = Number(data.get('interval'))
+    }
+    if (k === 'invite') {
+      const email = payload.email.toLowerCase()
+      if (
+        info.email?.toLowerCase() === email ||
+        b.settings.members.some((v) => v.email.toLowerCase() === email)
+      )
+        return invalid('email', t.alreadyInvited)
+    }
     if (page) Object.assign(payload, { audience: m, selected: ids, confirm: ack })
     setBusy(true)
     try {
       await commit(k, payload)
     } catch (err) {
-      fail(err.message === 'invalid' && !mon ? t.invalidData : t[err.message] || t.failure)
+      if (err.message === 'limit' && k === 'invite' && limits?.dailyInvites)
+        fail(t.inviteLimit.replace('{n}', limits.dailyInvites))
+      else fail(err.message === 'invalid' && !mon ? t.invalidData : t[err.message] || t.failure)
       setBusy(false)
     }
   }
   return (
     <Sheet close={close} title={title} small={!page}>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} onChange={() => error && fail('')}>
+        {capacity}
         {mon ? (
           <>
             <label>
@@ -1048,21 +1094,24 @@ function Editor({ b, dialog, edit, close, commit }) {
             <label>
               {t.target}
               <input
-                type="url"
+                type="text"
+                inputMode="url"
+                autoCapitalize="none"
+                spellCheck={false}
                 name="target"
                 required
                 maxLength={2048}
                 defaultValue={m?.target}
-                placeholder="https://example.org/health"
+                placeholder="example.org/health"
               />
             </label>
             <small>{t.domainHint}</small>
             <label>
               {t.interval}
               <select name="interval" defaultValue={m?.interval || 60}>
-                {[30, 60, 300, 900].map((sec) => (
+                {intervals(m?.interval).map((sec) => (
                   <option key={sec} value={sec}>
-                    {sec >= 60 ? sec / 60 + ' min' : sec + ' s'}
+                    {sec % 60 === 0 ? sec / 60 + ' min' : sec + ' s'}
                   </option>
                 ))}
               </select>
@@ -1332,7 +1381,7 @@ function Monitors({ b, edit }) {
             <span>{choose ? t[choose] : t.all}</span>
             <ChevronDown size={14} />
             <select aria-label={t.status} value={choose} onChange={(e) => select(e.target.value)}>
-              {['', 'healthy', 'degraded', 'paused', 'noData'].map((k) => (
+              {['', 'healthy', 'degraded', 'paused', 'noData', 'stale'].map((k) => (
                 <option key={k} value={k}>
                   {t[k || 'all']}
                 </option>
@@ -1891,7 +1940,15 @@ function Dashboard({ info, selected, auth, refresh, changeSpace, version }) {
         </main>
       </div>
       {dialog && (
-        <Editor key={dialog.kind} dialog={dialog} b={b} edit={edit} close={close} commit={commit} />
+        <Editor
+          key={dialog.kind}
+          info={info}
+          dialog={dialog}
+          b={b}
+          edit={edit}
+          close={close}
+          commit={commit}
+        />
       )}
       {note && (
         <div className="toast" role="status">

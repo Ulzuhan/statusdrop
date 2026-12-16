@@ -1012,3 +1012,44 @@ func TestPrivateMonitorsHiddenFromPublicEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverageGapPreservesMeasurements(t *testing.T) {
+	r, _, db := testRouterDev(t)
+	m, err := database.CreateMonitor(db, "Coverage", "http", "https://coverage.example/", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	for i, stamp := range []int64{now - 200, now} {
+		if err := database.RecordCheck(db, m.ID, stamp, true, 32, 200, ""); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/status.json", nil))
+		var body struct {
+			Monitors []struct {
+				Status string
+				Up     bool
+				Up24   int `json:"up_24h"`
+				Down24 int `json:"down_24h"`
+			}
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Monitors) != 1 {
+			t.Fatal(err, rec.Code)
+		}
+		got := body.Monitors[0]
+		if i == 0 {
+			for lang, label := range map[string]string{
+				"es": "Sin datos recientes", "en": "No recent data", "fr": "Aucune donnée récente", "de": "Keine aktuellen Daten",
+			} {
+				page := getBody(t, r, "/?lang="+lang, nil)
+				if !strings.Contains(page, label) || strings.Contains(page, m.Target) {
+					t.Fatalf("incorrect fallback for %s", lang)
+				}
+			}
+		}
+		if got.Status != []string{"no_data", "operational"}[i] || got.Up != (i == 1) || got.Up24 != i+1 || got.Down24 != 0 {
+			t.Fatalf("coverage %d: %+v", i, got)
+		}
+	}
+}

@@ -575,7 +575,14 @@ func AddIncidentUpdate(db *DB, id, message string, now int64) (*Incident, error)
 	return &inc, nil
 }
 
+// CheckStale marks a gap after three expected intervals. It never records
+// failures or changes incident thresholds, retention or uptime calculations.
+func CheckStale(now, last int64, interval int) bool {
+	return last > 0 && interval > 0 && now-last >= 3*int64(interval)
+}
+
 type UptimeStats struct {
+	Last int64
 	Up   int
 	Down int
 	P95  int
@@ -584,7 +591,7 @@ type UptimeStats struct {
 // UptimeWindowAll aggregates up/down counts plus p95 latency for all monitors
 // in [since, now] using a single query.
 func UptimeWindowAll(db *DB, since, now int64) (map[string]UptimeStats, error) {
-	rows, err := db.Query(`SELECT monitor_id, ok, latency_ms FROM check_
+	rows, err := db.Query(`SELECT monitor_id, ok, latency_ms, ts FROM check_
 		WHERE ts >= ? AND ts <= ?`, since, now)
 	if err != nil {
 		return nil, err
@@ -592,6 +599,7 @@ func UptimeWindowAll(db *DB, since, now int64) (map[string]UptimeStats, error) {
 	defer rows.Close()
 
 	type monAccum struct {
+		last      int64
 		up, down  int
 		latencies []int
 	}
@@ -599,7 +607,8 @@ func UptimeWindowAll(db *DB, since, now int64) (map[string]UptimeStats, error) {
 	for rows.Next() {
 		var monID string
 		var okInt, ms int
-		if err := rows.Scan(&monID, &okInt, &ms); err != nil {
+		var ts int64
+		if err := rows.Scan(&monID, &okInt, &ms, &ts); err != nil {
 			return nil, err
 		}
 		ma := accum[monID]
@@ -607,6 +616,7 @@ func UptimeWindowAll(db *DB, since, now int64) (map[string]UptimeStats, error) {
 			ma = &monAccum{latencies: make([]int, 0, 128)}
 			accum[monID] = ma
 		}
+		ma.last = max(ma.last, ts)
 		if okInt == 1 {
 			ma.up++
 			ma.latencies = append(ma.latencies, ms)
@@ -621,6 +631,7 @@ func UptimeWindowAll(db *DB, since, now int64) (map[string]UptimeStats, error) {
 	res := make(map[string]UptimeStats, len(accum))
 	for monID, ma := range accum {
 		res[monID] = UptimeStats{
+			Last: ma.last,
 			Up:   ma.up,
 			Down: ma.down,
 			P95:  percentile95(ma.latencies),
