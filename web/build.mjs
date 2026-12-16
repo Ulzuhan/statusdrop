@@ -1,12 +1,12 @@
 import { build } from "esbuild";
 await build({
-  entryPoints: ["src/main.tsx"],
+  entryPoints: {app:"src/main.tsx",spaces:"src/spaces/main.jsx"},
   bundle: true,
   format: "esm",
   target: "es2022",
   jsx: "automatic",
   minify: true,
   legalComments: "eof",
-  outfile: "../internal/handlers/assets/ui/app.js",
+  outdir: "../internal/handlers/assets/ui",
   logLevel: "info",
 });

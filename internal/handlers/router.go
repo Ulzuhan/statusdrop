@@ -14,9 +14,11 @@ import (
 	"github.com/Ulzuhan/statusdrop/internal/config"
 	"github.com/Ulzuhan/statusdrop/internal/database"
 	"github.com/Ulzuhan/statusdrop/internal/services"
+	"github.com/Ulzuhan/statusdrop/internal/spaces"
 )
 
 type Handler struct {
+	spaces   *spaces.Store
 	cfg      *config.Config
 	db       *database.DB
 	auth     *auth.AuthService
@@ -33,7 +35,10 @@ func NewRouter(cfg *config.Config, db *database.DB, authService *auth.AuthServic
 }
 
 func NewRouterWithNotifier(cfg *config.Config, db *database.DB, authService *auth.AuthService, notifier *services.WebhookNotifier) http.Handler {
-	h := &Handler{cfg: cfg, db: db, auth: authService, notifier: notifier}
+	return NewRouterWithSpaces(cfg, db, authService, notifier, nil)
+}
+func NewRouterWithSpaces(cfg *config.Config, db *database.DB, authService *auth.AuthService, notifier *services.WebhookNotifier, store *spaces.Store) http.Handler {
+	h := &Handler{cfg: cfg, db: db, auth: authService, notifier: notifier, spaces: store}
 	ah := NewAuthHandler(cfg, authService)
 	r := chi.NewRouter()
 	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +51,9 @@ func NewRouterWithNotifier(cfg *config.Config, db *database.DB, authService *aut
 	authRateLimit := RateLimitMiddleware(authLimiter)
 	csrf := http.NewCrossOriginProtection()
 
+	if store != nil && cfg.Workspaces && cfg.IsOIDCConfigured() {
+		h.mountSpaces(r, csrf)
+	}
 	r.Get("/healthz", h.healthz)
 	r.Head("/healthz", h.healthz)
 	r.Handle("/static/kc/*", navigationFiles())

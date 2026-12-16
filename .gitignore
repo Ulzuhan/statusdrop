@@ -25,3 +25,4 @@ __pycache__/
 
 /web/node_modules/
 /internal/handlers/assets/ui/app.js
+internal/handlers/assets/ui/spaces.js

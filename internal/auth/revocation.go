@@ -45,6 +45,11 @@ func (a *AuthService) authorizeWithProvider(ctx context.Context, provider *oidc.
 		return errAccessRevoked
 	}
 
+	// Only a verified address can claim an invitation. Ownership always uses sub.
+	if _, ok := rawClaims["email"]; ok {
+		session.Email = info.Email
+		session.EmailVerified = info.EmailVerified
+	}
 	var groups []string
 	if _, hasGroupsInUserInfo := rawClaims["groups"]; hasGroupsInUserInfo {
 		var claims struct {

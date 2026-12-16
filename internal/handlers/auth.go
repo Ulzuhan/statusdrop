@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"html"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -33,11 +35,24 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "OIDC authentication is not configured on this server.", http.StatusServiceUnavailable)
 		return
 	}
+	if h.cfg.Workspaces {
+		// Only local, reconstructed destinations can survive the OIDC round trip.
+		dest := afterLogin(r.URL.Query().Get("next"), navigationPreferences(r))
+		http.SetCookie(w, &http.Cookie{Name: "statusdrop_return", Value: dest, Path: "/auth", MaxAge: 300, Secure: !h.cfg.DevMode, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	}
 	authURL, err := h.auth.GetAuthURL(w)
 	if err != nil {
 		log.Printf("[AUTH] Failed to initiate OIDC flow: %v", err)
 		http.Error(w, "Authentication provider error", http.StatusInternalServerError)
 		return
+	}
+	if h.cfg.Workspaces {
+		if u, e := url.Parse(authURL); e == nil {
+			q := u.Query()
+			q.Set("ui_locales", navigationPreferences(r).language)
+			u.RawQuery = q.Encode()
+			authURL = u.String()
+		}
 	}
 	http.Redirect(w, r, authURL, http.StatusSeeOther)
 }
@@ -87,7 +102,17 @@ func (h *AuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		Secure:   !h.cfg.DevMode,
 	})
 	log.Printf("[AUTH] User '%s' signed in via OIDC", session.Username)
-	// Signing in is for administering: the public page needs no session.
+	if h.cfg.Workspaces {
+		dest := "/app"
+		if c, err := r.Cookie("statusdrop_return"); err == nil {
+			if u, e := url.Parse(c.Value); e == nil {
+				dest = afterLogin(u.Path, navigationPreferences(&http.Request{URL: u}))
+			}
+		}
+		http.SetCookie(w, &http.Cookie{Name: "statusdrop_return", Path: "/auth", MaxAge: -1, Secure: !h.cfg.DevMode, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		http.Redirect(w, r, dest, http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
@@ -103,7 +128,11 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.auth.ClearSessionCookie(w)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	dest := "/"
+	if h.cfg.Workspaces {
+		dest = html.UnescapeString(navigationPreferences(r).path("/"))
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // BackchannelLogout accepts only a signed OIDC logout token, never a cookie.

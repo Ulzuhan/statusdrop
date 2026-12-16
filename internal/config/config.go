@@ -12,6 +12,7 @@ import (
 )
 
 type Config struct {
+	Workspaces          bool
 	Title               string
 	Port                int
 	Host                string
@@ -50,6 +51,7 @@ func Load() *Config {
 		title = "StatusDrop"
 	}
 	cfg := &Config{
+		Workspaces:       getEnvAsBool("STATUSDROP_WORKSPACES", false),
 		Title:            title,
 		Port:             getEnvAsInt("STATUSDROP_PORT", 3468),
 		Host:             getEnv("STATUSDROP_HOST", "0.0.0.0"),
