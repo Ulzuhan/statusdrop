@@ -20,6 +20,7 @@ func TestWorkspaceHTTP(t *testing.T) {
 		t.Fatal(rec.Code)
 	}
 	cfg.Workspaces = true
+	cfg.FooterLinks = true
 	s, e := spaces.Open(cfg.DBPath + ".spaces.db")
 	if e != nil {
 		t.Fatal(e)
@@ -58,8 +59,19 @@ func TestWorkspaceHTTP(t *testing.T) {
 	cookie := loginFlow(t, router, fp)
 	call(cookie, "/admin", "", 403)
 	for _, lang := range []string{"es", "en", "fr", "de"} {
-		if !strings.Contains(call(cookie, "/app?lang="+lang, "", 200), `lang="`+lang+`"`) {
-			t.Fatal(lang)
+		for _, path := range []string{"/", "/app"} {
+			body := call(cookie, path+"?lang="+lang+"&kc_theme=dark", "", 200)
+			prefs := "?kc_theme=dark&amp;lang=" + lang
+			for _, want := range []string{
+				`lang="` + lang + `"`,
+				`href="/app` + prefs + `" class="kn-brand"`,
+				`href="/app` + prefs + `" class="kc-switcher-link"`,
+				`href="/` + prefs + `"><svg`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Fatalf("%s (%s) missing %s", path, lang, want)
+				}
+			}
 		}
 	}
 	call(cookie, "/api/spaces", "no-media", 415)

@@ -99,8 +99,10 @@ func (h *Handler) writeHeader(b *strings.Builder, p preferences, sso bool, actio
 		dest = "/?" + html.EscapeString(q.Encode())
 	}
 	dashboard := p.path("/app")
+	brand := dashboard
 	if h.spaces == nil {
 		// Standalone boards can link to the hosted app without exposing a dead local route.
+		brand = p.path("/")
 		dashboard = "https://status.kaicorplabs.com" + dashboard
 	}
 	slots := []string{"@@destination@@", dest, "@@actions@@", actions,
@@ -115,6 +117,6 @@ func (h *Handler) writeHeader(b *strings.Builder, p preferences, sso bool, actio
 		}
 		slots = append(slots, "@@mode-"+mode+"@@", p.query(p.language, mode), "@@current-"+mode+"@@", current)
 	}
-	after = strings.Replace(after, `href="/" class="kn-brand"`, `href="`+p.path("/")+`" class="kn-brand"`, 1)
+	after = strings.Replace(after, `href="/" class="kn-brand"`, `href="`+brand+`" class="kn-brand"`, 1)
 	b.WriteString(strings.NewReplacer(slots...).Replace(before + switcher + after))
 }
