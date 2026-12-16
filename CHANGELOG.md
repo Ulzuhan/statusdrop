@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.9.0 — Workspace alerts and email subscriptions (2026-12-16)
+
+- Configure outage and latency alerts, reminders, recovery thresholds and
+  maintenance windows. Review delivery history for email, Telegram, Discord
+  and HTTPS webhooks.
+- Subscribe to published services, confirm by email and manage delivery
+  preferences in English, Spanish, French or German. Owners can preview
+  messages in desktop and mobile layouts.
+- Configure SMTP to enable email. The companion database gains the alert
+  and subscription tables. Existing measurements stay in place. See
+  [workspace operations](docs/workspaces.md) for setup and recovery.
+
 ## v0.8.1 — Status navigation (2026-12-16)
 
 - Open the StatusDrop dashboard from the app switcher. Keep System status on
