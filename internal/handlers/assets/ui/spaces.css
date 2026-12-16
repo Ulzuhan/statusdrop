@@ -1648,6 +1648,19 @@ dialog::backdrop,
 .sheet {
   padding: 23px 26px 26px;
 }
+.sheet .capacity {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.sheet .capacity b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .sheetHead {
   margin-bottom: 20px;
   white-space: normal;

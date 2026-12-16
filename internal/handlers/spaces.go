@@ -173,7 +173,13 @@ func (h *Handler) workspaceList(w http.ResponseWriter, r *http.Request) {
 		spaceError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"spaces": list, "created": created, "email": user.Email})
+	writeJSON(w, 200, map[string]any{
+		"spaces": list, "created": created, "email": user.Email,
+		"limits": map[string]int{
+			"teamSpaces": spaces.MaxTeamSpaces, "monitors": spaces.MaxMonitors,
+			"readers": spaces.MaxReaders, "dailyInvites": spaces.MaxDailyInvites,
+		},
+	})
 }
 func (h *Handler) workspaceBoard(w http.ResponseWriter, r *http.Request) {
 	var user spaces.User

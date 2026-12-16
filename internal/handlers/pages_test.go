@@ -30,6 +30,7 @@ func TestSummaryRequiresMeasurements(t *testing.T) {
 	}{
 		{nil, 0, "titleEmpty", "⚪"},
 		{[]monitorStatus{missing}, 0, "titleNone", "⚪"},
+		{[]monitorStatus{{Status: "no_data", Active: true, Up24h: 1}}, 0, "noRecent", "⚪"},
 		{[]monitorStatus{paused}, 0, "titlePaused", "⚪"},
 		{[]monitorStatus{good, paused}, 0, "titlePartial", "⚪"},
 		{[]monitorStatus{good, missing}, 0, "titlePartial", "⚪"},

@@ -82,6 +82,7 @@ type Service struct {
 	Target   string   `json:"target,omitempty"`
 	Interval int      `json:"interval,omitempty"`
 	Last     int64    `json:"last"`
+	Stale    bool     `json:"stale,omitempty"`
 	P95      int      `json:"p95"`
 	Up       int      `json:"up"`
 	Down     int      `json:"down"`
@@ -214,7 +215,6 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 		}
 		if audience != "owner" {
 			m.Target = ""
-			m.Interval = 0
 		} else {
 			if published {
 				cfg.Public = append(cfg.Public, m.ID)
@@ -256,6 +256,11 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 			if audience == "owner" {
 				m.Checks = append(m.Checks, Sample{c.TS, c.OK, c.Code, c.LatencyMS})
 			}
+		}
+		// Evaluate before hiding the monitor's cadence from readers.
+		m.Stale = m.Active && database.CheckStale(b.Now, m.Last, m.Interval)
+		if audience != "owner" {
+			m.Interval = 0
 		}
 		_, _, m.P95, err = database.UptimeWindow(s.db, m.ID, b.Now-86400, b.Now)
 		if err != nil {

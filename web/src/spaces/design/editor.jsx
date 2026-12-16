@@ -1,3 +1,4 @@
+import { monitorState, coverage } from '../monitors.js'
 import React, { useContext, useState, useRef, useEffect, useLayoutEffect, createContext } from 'react'
 
 import {
@@ -723,8 +724,10 @@ function payload(d, revision) {
     design: { slug, accent, cover, theme, banner, days, percent, history, updates, logo, groups },
   }
 }
-const health = (m) =>
-  !m.active ? 'paused' : m.issues.some((i) => !i.closed) ? 'incident' : !m.last ? 'noData' : 'healthy'
+const health = (m) => {
+  const status = monitorState(m)
+  return status === 'degraded' ? 'incident' : status
+}
 const timestamp = (at, l, clock = true) =>
   !at
     ? '—'
@@ -876,8 +879,9 @@ function PublicView() {
     .sort((a, b) => b.opened - a.opened)
   const active = issues.filter((i) => !i.closed),
     past = issues.filter((i) => i.closed && i.closed >= b.start + (b.days - days) * b.step)
-  const warn = active.length > 0
-  const ok = has && visible.every((v) => health(v.monitor) === 'healthy')
+  const statusKey = coverage(visible.map((v) => v.monitor))
+  const warn = statusKey === 'partial'
+  const ok = statusKey === 'ready'
   const Status = warn ? TriangleAlert : ok ? CircleCheck : has ? Clock3 : EyeOff
   const windows = live ? b.windows : b.settings.alerts.slots?.filter((v) => v.announce)
   return (
@@ -902,19 +906,7 @@ function PublicView() {
             <Status />
           </span>
           <div>
-            <h2>
-              {t(
-                !has
-                  ? 'noServices'
-                  : warn
-                    ? 'partial'
-                    : ok
-                      ? 'ok'
-                      : visible.every((v) => !v.monitor.last)
-                        ? 'noChecks'
-                        : 'partialPause',
-              )}
-            </h2>
+            <h2>{t(!has ? 'noServices' : ok ? 'ok' : statusKey)}</h2>
             <small>
               <Clock3 />
               {t('updated')} · {timestamp(b.now, lang)}
@@ -1545,9 +1537,10 @@ export function PageEditor({ b, base, lang, api, spaces, changeSpace, refresh, t
     mobile,
     see,
     domainOffer: !!b.settings.domainContact,
-    domains: b.settings.domainHost || b.settings.domainContact
-      ? '/app?view=domain&space=' + b.id + '&lang=' + lang + '&kc_theme=' + theme
-      : '',
+    domains:
+      b.settings.domainHost || b.settings.domainContact
+        ? '/app?view=domain&space=' + b.id + '&lang=' + lang + '&kc_theme=' + theme
+        : '',
     modal,
     companies: spaces,
     days: custom || d.days,

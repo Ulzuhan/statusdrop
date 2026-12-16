@@ -63,7 +63,7 @@ export function Updates({ issue }: { issue: Incident }) {
 }
 
 export type State = "operational" | "incident" | "paused" | "no_data";
-export function Status({ state }: { state: State }) {
+export function Status({ state, label }: { state: State; label?: string }) {
   const Icon = {
     operational: CircleCheck,
     incident: TriangleAlert,
@@ -73,7 +73,7 @@ export function Status({ state }: { state: State }) {
   return (
     <span className={"status " + state}>
       <Icon size={15} />
-      {t[state]}
+      {label ?? t[state]}
     </span>
   );
 }

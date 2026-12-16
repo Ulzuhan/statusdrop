@@ -37,7 +37,10 @@ system theme. The public snapshot omits targets and private monitors.
 With JavaScript disabled the browser refreshes the public HTML every minute.
 The interactive board uses the same public API for its 7, 30 and 90 day
 histories. Percentages divide successful checks by all recorded checks.
-An unmeasured interval has no percentage. Days use UTC.
+An unmeasured interval has no percentage. Days use UTC. When an active
+monitor misses three expected intervals, the public snapshot reports
+`no_data` and `up: false` until a new sample arrives. Pauses and open
+incidents retain priority. Recorded counts and percentages do not change.
 
 ## Sessions and administrators
 

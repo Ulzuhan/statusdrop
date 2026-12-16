@@ -299,3 +299,48 @@ func TestLegacyStoreRemainsUntouched(t *testing.T) {
 		t.Fatal("accepted legacy monitor store")
 	}
 }
+
+func TestFreshnessWithoutChangingAccessOrHistory(t *testing.T) {
+	s := store(t)
+	id, err := s.Create(owner, "Coverage", false)
+	must(t, err)
+	must(t, s.Change(owner, id, "monitor", Change{Name: "Web", Target: "https://web.example/", Interval: 120}))
+	initial, err := s.Snapshot(owner, id, "owner", 1)
+	must(t, err)
+	m := initial.Monitors[0]
+	if m.Stale || m.Last != 0 {
+		t.Fatal("unmeasured monitor reported as stale")
+	}
+	for i, audience := range []string{"public", "team"} {
+		must(t, s.Change(owner, id, "page", Change{Revision: i + 1, Name: "Coverage", Audience: audience, Selected: []string{m.ID}, Confirm: true}))
+	}
+	now := time.Now().Unix()
+	if database.CheckStale(now, now-359, 120) || !database.CheckStale(now, now-360, 120) {
+		t.Fatal("incorrect stale boundary")
+	}
+	must(t, database.RecordCheck(s.ProbeDB(), m.ID, now-361, true, 10, 200, ""))
+	for _, audience := range []string{"owner", "public", "team"} {
+		b, e := s.Snapshot(owner, id, audience, 1)
+		must(t, e)
+		v := b.Monitors[0]
+		if !v.Stale || v.Up != 1 || v.Down != 0 || len(v.Issues) != 0 {
+			t.Fatal("missing coverage must not count as downtime")
+		}
+		if audience != "owner" && (v.Interval != 0 || v.Target != "" || len(v.Checks) > 0) {
+			t.Fatal("private details visible")
+		}
+	}
+	must(t, s.Change(owner, id, "pause", Change{Revision: 3, ID: m.ID}))
+	b, e := s.Snapshot(owner, id, "team", 1)
+	must(t, e)
+	if b.Monitors[0].Stale {
+		t.Fatal("a paused monitor is not late")
+	}
+	must(t, s.Change(owner, id, "resume", Change{Revision: 4, ID: m.ID}))
+	must(t, database.RecordCheck(s.ProbeDB(), m.ID, now, true, 12, 200, ""))
+	b, e = s.Snapshot(owner, id, "public", 1)
+	must(t, e)
+	if b.Monitors[0].Stale || b.Monitors[0].Up != 2 {
+		t.Fatal("fresh sample did not restore coverage")
+	}
+}

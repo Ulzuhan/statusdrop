@@ -17,6 +17,14 @@ import (
 	"github.com/google/uuid"
 )
 
+// Workspace quotas are returned with the owner's workspace list.
+const (
+	MaxTeamSpaces   = 5
+	MaxMonitors     = 20
+	MaxReaders      = 50
+	MaxDailyInvites = 50
+)
+
 type Store struct {
 	db   *database.DB
 	mail bool
@@ -143,7 +151,7 @@ func (s *Store) Create(u User, name string, personal bool) (string, error) {
 		if err = tx.QueryRow("SELECT COUNT(*) FROM space WHERE owner=? AND personal=0", u.ID).Scan(&n); err != nil {
 			return "", err
 		}
-		if n >= 5 {
+		if n >= MaxTeamSpaces {
 			return "", ErrLimit
 		}
 	}
@@ -247,7 +255,7 @@ func (s *Store) Change(u User, id, action string, c Change) error {
 		if err = tx.QueryRow("SELECT COUNT(*) FROM reader WHERE space_id=?", id).Scan(&n); err != nil {
 			return err
 		}
-		if n >= 50 {
+		if n >= MaxReaders {
 			return ErrLimit
 		}
 		var result sql.Result
@@ -262,7 +270,7 @@ func (s *Store) Change(u User, id, action string, c Change) error {
 			if err = tx.QueryRow("SELECT COUNT(*) FROM delivery WHERE space_id=? AND kind='invite' AND created>?", id, now-86400).Scan(&n); err != nil {
 				return err
 			}
-			if n >= 50 {
+			if n >= MaxDailyInvites {
 				return ErrLimit
 			}
 			if !language(c.Lang) {
@@ -323,7 +331,7 @@ func saveMonitor(tx *sql.Tx, space string, c Change, now int64) error {
 		_, err = tx.Exec("UPDATE monitor SET name=?,target=?,interval_s=? WHERE id=?", c.Name, c.Target, c.Interval, c.ID)
 		return err
 	}
-	if n >= 20 {
+	if n >= MaxMonitors {
 		return ErrLimit
 	}
 	id := uuid.NewString()
@@ -335,7 +343,7 @@ func saveMonitor(tx *sql.Tx, space string, c Change, now int64) error {
 }
 
 func savePage(tx *sql.Tx, id string, c Change) error {
-	if !valid(c.Name, 64) || len(c.Selected) > 20 {
+	if !valid(c.Name, 64) || len(c.Selected) > MaxMonitors {
 		return ErrInput
 	}
 	flag, title := "shared", "team_title"

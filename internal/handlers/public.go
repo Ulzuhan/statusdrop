@@ -80,13 +80,13 @@ func (h *Handler) publicSnapshot(now int64) ([]monitorStatus, []*database.Incide
 			status = "paused"
 		} else if inc != nil {
 			status = "incident"
-		} else if up+down > 0 {
+		} else if up+down > 0 && !database.CheckStale(now, stats.Last, m.IntervalS) {
 			status = "operational"
 		}
 		out = append(out, monitorStatus{
 			ID: m.ID, Name: m.Name, Kind: m.Kind,
 			Active:        m.Active == 1,
-			Up:            m.Active == 1 && (up+down) > 0 && inc == nil,
+			Up:            status == "operational",
 			Status:        status,
 			Up24h:         up,
 			Down24h:       down,

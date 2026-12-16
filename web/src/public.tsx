@@ -26,6 +26,7 @@ type Service = {
   uptime_pct_24h: number | null;
   latency_p95_24h: number;
 };
+const missingRecentChecks = (m: Service) => m.status === "no_data" && m.up_24h + m.down_24h > 0;
 type Board = { monitors: Service[]; incidents: Incident[]; time: number; title: string; admin?: false };
 type Day = { day: string; up: number; down: number; uptime_pct: number | null };
 type Series = { monitor_id: string; days: Day[] };
@@ -59,6 +60,8 @@ function overview({ monitors, incidents }: Board) {
   if (monitors.every((m) => m.status === "paused"))
     return { headline: t.titlePaused, tone: "paused", icon: "⚪" };
   const good = monitors.filter((m) => m.status === "operational").length;
+  if (!good && monitors.some(missingRecentChecks))
+    return { headline: t.noRecent, tone: "no_data", icon: "⚪" };
   if (good !== monitors.length)
     return { headline: good ? t.titlePartial : t.titleNone, tone: "no_data", icon: "⚪" };
   return { headline: t.titleGood, tone: "operational", icon: "🟢" };
@@ -190,7 +193,7 @@ function ServiceRow({
         <Mark name={name} />
         <span className="identity">
           <strong>{name}</strong>
-          <Status state={status} />
+          <Status state={status} label={missingRecentChecks(service) ? t.noRecent : undefined} />
         </span>
         <span className="percentage">{data ? percent(pct) : "—"}</span>
         <ChevronRight className="chevron" />
@@ -256,7 +259,7 @@ function Detail({
         <Mark name={m.name} />
         <div className="identity">
           <h2>{m.name}</h2>
-          <Status state={m.status} />
+          <Status state={m.status} label={missingRecentChecks(m) ? t.noRecent : undefined} />
         </div>
         <button
           aria-label={t.services}

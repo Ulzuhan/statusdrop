@@ -107,6 +107,10 @@ func stamp(ts int64, layout string) string {
 	return fmt.Sprintf(`<time datetime="%s">%s</time>`, d.Format(time.RFC3339), d.Format(layout))
 }
 
+func (m monitorStatus) missingRecentChecks() bool {
+	return m.Status == "no_data" && m.Up24h+m.Down24h > 0
+}
+
 func summary(ms []monitorStatus, open int) (string, string) {
 	if open > 1 {
 		return "titleIssues", "🔴"
@@ -118,7 +122,11 @@ func summary(ms []monitorStatus, open int) (string, string) {
 		return "titleEmpty", "⚪"
 	}
 	count, paused := 0, 0
+	missingRecent := false
 	for _, m := range ms {
+		if m.missingRecentChecks() {
+			missingRecent = true
+		}
 		if m.Status == "operational" {
 			count++
 		}
@@ -128,6 +136,9 @@ func summary(ms []monitorStatus, open int) (string, string) {
 	}
 	if paused == len(ms) {
 		return "titlePaused", "⚪"
+	}
+	if count == 0 && missingRecent {
+		return "noRecent", "⚪"
 	}
 	if count == 0 {
 		return "titleNone", "⚪"
@@ -192,6 +203,9 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 		for _, m := range monitors {
 			dot := map[string]string{"incident": "🔴", "paused": "⏸️", "no_data": "⚪", "operational": "🟢"}[m.Status]
 			label := t[m.Status]
+			if m.missingRecentChecks() {
+				label = t["noRecent"]
+			}
 			if p.language == "en" {
 				label = strings.ToLower(label)
 			}
