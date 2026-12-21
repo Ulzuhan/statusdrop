@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.4 — Games navigation (2026-12-21)
+
+- Add Games to the app switcher in all four languages.
+
 ## v0.11.3 — OneLeft appearance (2026-12-21)
 
 - Carry only the selected language and appearance when opening OneLeft

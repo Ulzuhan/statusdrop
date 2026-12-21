@@ -75,6 +75,7 @@ func TestFamilySwitcherListsEveryToolWithStatusDropCurrent(t *testing.T) {
 	for _, want := range []string{
 		`class="kn-trigger" popoverTarget="kc-app-switcher"`,
 		`<nav id="kc-app-switcher" popover="auto" class="kn-pop" aria-label="Switch apps">`,
+		`<a href="https://games.kaicorplabs.com/?lang=en&amp;kc_theme=system" class="kc-switcher-link">`,
 		`<a href="https://oneleft.kaicorplabs.com/?lang=en&amp;kc_theme=system" class="kc-switcher-link">`,
 		`<a href="https://status.kaicorplabs.com/app" class="kc-switcher-link" aria-current="page">`,
 		`<a href="/"><svg`,
@@ -87,8 +88,8 @@ func TestFamilySwitcherListsEveryToolWithStatusDropCurrent(t *testing.T) {
 			t.Fatalf("switcher is missing %q:\n%s", want, body)
 		}
 	}
-	if n := strings.Count(body, `class="kc-switcher-link">`); n != 8 {
-		t.Fatalf("switcher has %d plain links, want the 8 other tools", n)
+	if n := strings.Count(body, `class="kc-switcher-link">`); n != 9 {
+		t.Fatalf("switcher has %d plain links, want the 9 other tools", n)
 	}
 	for _, host := range familyHosts {
 		if !strings.Contains(body, `<li><a href="`+host+`" class="kc-switcher-link">`) {
