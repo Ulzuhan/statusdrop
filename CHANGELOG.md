@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.2 — OneLeft navigation (2026-12-21)
+
+- Add OneLeft to the app switcher in all four languages.
+
 ## v0.11.1 — Monitor status and settings (2026-12-16)
 
 - Show when active monitors have missed three checks. Missing data preserves
