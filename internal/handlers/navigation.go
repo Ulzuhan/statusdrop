@@ -105,7 +105,7 @@ func (h *Handler) writeHeader(b *strings.Builder, p preferences, sso bool, actio
 		brand = p.path("/")
 		dashboard = "https://status.kaicorplabs.com" + dashboard
 	}
-	slots := []string{"@@destination@@", dest, "@@actions@@", actions,
+	slots := []string{"@@oneleft-theme@@", p.mode, "@@destination@@", dest, "@@actions@@", actions,
 		"@@dashboard@@", dashboard, "@@public-status@@", p.path("/")}
 	for lang := range captions {
 		slots = append(slots, "@@locale-"+lang+"@@", p.query(lang, p.mode))

@@ -75,7 +75,7 @@ func TestFamilySwitcherListsEveryToolWithStatusDropCurrent(t *testing.T) {
 	for _, want := range []string{
 		`class="kn-trigger" popoverTarget="kc-app-switcher"`,
 		`<nav id="kc-app-switcher" popover="auto" class="kn-pop" aria-label="Switch apps">`,
-		`<a href="https://oneleft.kaicorplabs.com/?lang=en" class="kc-switcher-link">`,
+		`<a href="https://oneleft.kaicorplabs.com/?lang=en&amp;kc_theme=system" class="kc-switcher-link">`,
 		`<a href="https://status.kaicorplabs.com/app" class="kc-switcher-link" aria-current="page">`,
 		`<a href="/"><svg`,
 		`</svg>System status</a>`,
@@ -136,6 +136,10 @@ func TestSwitcherAsksForSSOOnlyWithASession(t *testing.T) {
 		if !strings.Contains(signedIn, `<li><a href="`+host+`/?sso=1" class="kc-switcher-link">`) {
 			t.Fatalf("with a session, the switcher should open %s signed in: %s", host, signedIn)
 		}
+	}
+	withTheme := getBody(t, r, "/?lang=fr&kc_theme=light&visibility=internal", &http.Cookie{Name: auth.SessionCookieName, Value: "opaque"})
+	if !strings.Contains(withTheme, `href="https://oneleft.kaicorplabs.com/?lang=fr&amp;kc_theme=light"`) {
+		t.Error("OneLeft must receive only the selected language and appearance")
 	}
 	// The footer stays plain: it is the same for everyone.
 	if strings.Contains(signedIn, `<a href="https://tabup.kaicorplabs.com/?sso=1">`) {
@@ -199,13 +203,17 @@ func TestNavigationPreferences(t *testing.T) {
 	for _, language := range []string{"es", "de", "fr", "en"} {
 		for _, mode := range []string{"system", "light", "dark"} {
 			body := getBody(t, r, "/?lang="+language+"&kc_theme="+mode+"&unrelated=ignored", nil)
+			want := `href="https://oneleft.kaicorplabs.com/?lang=` + language + `&amp;kc_theme=` + mode + `"`
+			if strings.Count(body, want) != 1 {
+				t.Errorf("expected one OneLeft link with %s/%s", language, mode)
+			}
 			if !strings.Contains(body, `class="kn" lang="`+language+`"`) || !strings.Contains(body, `data-theme="`+mode+`"`) || strings.Contains(body, "@@") || strings.Contains(body, "unrelated") || unexpectedScript(body) {
 				t.Errorf("unexpected native header for %s/%s", language, mode)
 			}
 		}
 	}
 	body := getBody(t, r, "/?lang=bogus&kc_theme=invalid", nil)
-	if !strings.Contains(body, `class="kn" lang="en"`) || !strings.Contains(body, `data-theme="system"`) {
+	if !strings.Contains(body, `class="kn" lang="en"`) || !strings.Contains(body, `data-theme="system"`) || !strings.Contains(body, `href="https://oneleft.kaicorplabs.com/?lang=en&amp;kc_theme=system"`) {
 		t.Error("invalid preference did not fall back")
 	}
 }
