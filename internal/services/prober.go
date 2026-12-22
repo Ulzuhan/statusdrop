@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -551,7 +552,6 @@ func (p *Prober) recordOutcome(m *database.Monitor, res ProbeResult, now time.Ti
 	p.mu.Lock()
 	notifier := p.notifier
 	allow := p.canAutoResolve
-	delete(p.inFlight, m.ID)
 	p.lastRun[m.ID] = now
 	if res.OK {
 		p.consecOK[m.ID]++
@@ -574,19 +574,23 @@ func (p *Prober) recordOutcome(m *database.Monitor, res ProbeResult, now time.Ti
 	}
 	p.mu.Unlock()
 
+	// Do not schedule another probe of this monitor while its transition is
+	// pending. The database call runs without holding the global mutex.
+	defer func() {
+		p.mu.Lock()
+		delete(p.inFlight, m.ID)
+		p.mu.Unlock()
+	}()
 	if shouldClose {
-		if open, err := database.OpenIncidentForMonitor(p.db, m.ID); err == nil && open != nil && (allow == nil || allow(open.ID)) {
-			if closed, closeErr := database.CloseIncident(p.db, open.ID, now.Unix()); closeErr == nil && closed != nil {
-				notifier.Notify(WebhookEvent{
-					Event:       "incident.closed",
-					Timestamp:   now.Unix(),
-					MonitorID:   m.ID,
-					MonitorName: m.Name,
-					Public:      m.Public == 1,
-					IncidentID:  closed.ID,
-					Title:       closed.Title,
-				})
+		if err := p.closeRecovered(m, now, allow, notifier); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			// Re-arm the transition, not a permanent query on every healthy
+			// probe. A subsequent failure resets the success streak as usual.
+			p.mu.Lock()
+			if p.lastRun[m.ID].Equal(now) && p.consecOK[m.ID] == p.okThreshold {
+				p.consecOK[m.ID]--
 			}
+			p.mu.Unlock()
+			log.Printf("[PROBER] Could not resolve incident for monitor %s, will retry on recovery: %v", m.ID, err)
 		}
 	} else if shouldOpen {
 		if inc, openErr := database.CreateIncidentStrict(p.db, m.ID, m.Name+" is failing", now.Unix()); openErr == nil && inc != nil {
@@ -601,6 +605,30 @@ func (p *Prober) recordOutcome(m *database.Monitor, res ProbeResult, now time.Ti
 			})
 		}
 	}
+}
+
+func (p *Prober) closeRecovered(m *database.Monitor, now time.Time, allow func(string) bool, notifier *WebhookNotifier) error {
+	open, err := database.OpenIncidentForMonitor(p.db, m.ID)
+	if err != nil {
+		return err
+	}
+	if allow != nil && !allow(open.ID) {
+		return nil
+	}
+	closed, err := database.CloseIncident(p.db, open.ID, now.Unix())
+	if err != nil {
+		return err
+	}
+	notifier.Notify(WebhookEvent{
+		Event:       "incident.closed",
+		Timestamp:   now.Unix(),
+		MonitorID:   m.ID,
+		MonitorName: m.Name,
+		Public:      m.Public == 1,
+		IncidentID:  closed.ID,
+		Title:       closed.Title,
+	})
+	return nil
 }
 
 func isForeignKeyError(err error) bool {

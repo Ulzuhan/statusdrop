@@ -397,14 +397,17 @@ func OpenIncidentForMonitor(db *DB, monitorID string) (*Incident, error) {
 }
 
 func CloseIncident(db *DB, id string, now int64) (*Incident, error) {
-	res, err := db.Exec(`UPDATE incident SET closed_at = ? WHERE id = ? AND closed_at IS NULL`, now, id)
+	// A single conditional statement returns the row that won the transition.
+	// A second SELECT could fail after the update had already committed.
+	var closed Incident
+	err := db.QueryRow(`UPDATE incident SET closed_at = ?
+        WHERE id = ? AND closed_at IS NULL
+        RETURNING id, monitor_id, opened_at, closed_at, title, updates`, now, id).
+		Scan(&closed.ID, &closed.MonitorID, &closed.OpenedAt, &closed.ClosedAt, &closed.Title, &closed.Updates)
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, sql.ErrNoRows
-	}
-	return GetIncident(db, id)
+	return &closed, nil
 }
 
 func GetIncident(db *DB, id string) (*Incident, error) {
