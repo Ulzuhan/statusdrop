@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.11.5 — Incident recovery (2026-12-22)
+
+- Retry automatic incident closure on the next healthy probe after a
+  temporary database error. Respect changes to the auto-resolution policy
+  and notify subscribers only once when the incident closes.
+
 ## v0.11.4 — Games navigation (2026-12-21)
 
 - Add Games to the app switcher in all four languages.
