@@ -99,7 +99,10 @@ incidents retain priority. Recorded counts and percentages do not change.
 - `STATUSDROP_FAIL_THRESHOLD` failures in a row open an incident titled
   "<name> is failing" (`CreateIncidentStrict`: a unique index never stacks two
   open incidents, and it reopens if an operator closes one while the target is
-  still down). `STATUSDROP_OK_THRESHOLD` successes in a row close it. Probes
+  still down). `STATUSDROP_OK_THRESHOLD` successes in a row close it. If reading
+  or closing the incident fails, the next successful probe retries the transition.
+  A new failure resets the streak. The policy for manual incidents still applies
+  on every retry. Only the successful transition queues a recovery event. Probes
   cancelled by shutdown are discarded, not counted as failures.
 - `statusdrop health` asks `http://127.0.0.1:<STATUSDROP_PORT>/healthz`
   (3 s timeout), for a `HEALTHCHECK` with no other tools.
