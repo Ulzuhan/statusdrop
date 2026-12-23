@@ -106,3 +106,13 @@ incidents retain priority. Recorded counts and percentages do not change.
   cancelled by shutdown are discarded, not counted as failures.
 - `statusdrop health` asks `http://127.0.0.1:<STATUSDROP_PORT>/healthz`
   (3 s timeout), for a `HEALTHCHECK` with no other tools.
+
+## Retention sizing
+
+Run `STATUSDROP_VOLUME_TEST=1 go test -count=1 -v -run '^TestRetentionVolume$' ./internal/database`
+with at least 2 GiB free in the temporary directory. This optional test builds
+a synthetic 91-day history for 13 monitors at 30-second intervals. It checks
+the retained window and availability, repeats the purge and measures SQLite
+storage including the WAL. Budget for peak space before pruning and the
+retained deployment snapshots. Measure your own traffic before changing a
+retention period.
