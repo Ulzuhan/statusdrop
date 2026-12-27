@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.6 — Application navigation (2026-12-27)
+
+- Keep the language and theme controls stationary while the profile loads. Preserve the public status URL separately from the signed-in dashboard, including when scripts are disabled.
+
 ## v0.11.5 — Incident recovery (2026-12-22)
 
 - Retry automatic incident closure on the next healthy probe after a
