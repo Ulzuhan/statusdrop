@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.11.7 — Public status history (2026-12-27)
+
+- Bound memory use when several visitors open status histories at once.
+  Read daily totals and live probes from one snapshot, and release queued
+  work when a visitor leaves. Existing measurements and retention settings
+  are unchanged.
+
 ## v0.11.6 — Application navigation (2026-12-27)
 
 - Keep the language and theme controls stationary while the profile loads. Preserve the public status URL separately from the signed-in dashboard, including when scripts are disabled.

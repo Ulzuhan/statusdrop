@@ -152,7 +152,7 @@ func (h *Handler) uptime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	days := parseDaysQuery(r)
-	series, err := database.DaySeries(h.db, m.ID, days, time.Now().Unix())
+	series, err := database.DaySeriesContext(r.Context(), h.db, m.ID, days, time.Now().Unix())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not read history")
 		return
@@ -184,7 +184,7 @@ func (h *Handler) badge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	days := parseDaysQuery(r)
-	series, err := database.DaySeries(h.db, m.ID, days, time.Now().Unix())
+	series, err := database.DaySeriesContext(r.Context(), h.db, m.ID, days, time.Now().Unix())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not read history")
 		return
