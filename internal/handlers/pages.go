@@ -41,7 +41,7 @@ func uiFiles() http.Handler {
 }
 
 func (p preferences) path(path string) string {
-	if p.language == "en" && p.mode == "system" {
+	if !p.explicit && p.language == "en" && p.mode == "system" {
 		return path
 	}
 	q := url.Values{"lang": {p.language}, "kc_theme": {p.mode}}

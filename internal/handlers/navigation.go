@@ -36,6 +36,7 @@ func navigationFiles() http.Handler {
 type preferences struct {
 	language, mode, filter string
 	text                   map[string]string
+	explicit               bool
 }
 
 func navigationPreferences(r *http.Request) preferences {
@@ -52,7 +53,7 @@ func navigationPreferences(r *http.Request) preferences {
 	if filter != "public" && filter != "internal" {
 		filter = ""
 	}
-	return preferences{lang, mode, filter, captions[lang]}
+	return preferences{lang, mode, filter, captions[lang], q.Has("lang") || q.Has("kc_theme")}
 }
 
 // Only fixed presentation options can
@@ -90,7 +91,7 @@ func (h *Handler) writeHeader(b *strings.Builder, p preferences, sso bool, actio
 	if sso {
 		q.Set("sso", "1")
 	}
-	if p.language != "en" || p.mode != "system" {
+	if p.explicit || p.language != "en" || p.mode != "system" {
 		q.Set("lang", p.language)
 		q.Set("kc_theme", p.mode)
 	}
@@ -105,7 +106,14 @@ func (h *Handler) writeHeader(b *strings.Builder, p preferences, sso bool, actio
 		brand = p.path("/")
 		dashboard = "https://status.kaicorplabs.com" + dashboard
 	}
-	slots := []string{"@@oneleft-theme@@", p.mode, "@@destination@@", dest, "@@actions@@", actions,
+	// Only the two validated presentation choices leave the board. Never copy
+	// visibility, the original query string or the sign-in flag into shortcuts.
+	labsHint, accountHint := "", ""
+	if p.explicit || p.language != "en" || p.mode != "system" {
+		labsHint = "?kc_theme=" + p.mode
+		accountHint = "?lang=" + p.language + "&amp;kc_theme=" + p.mode
+	}
+	slots := []string{"@@labs-hint@@", labsHint, "@@account-hint@@", accountHint, "@@oneleft-theme@@", p.mode, "@@destination@@", dest, "@@actions@@", actions,
 		"@@dashboard@@", dashboard, "@@public-status@@", p.path("/")}
 	for lang := range captions {
 		slots = append(slots, "@@locale-"+lang+"@@", p.query(lang, p.mode))
