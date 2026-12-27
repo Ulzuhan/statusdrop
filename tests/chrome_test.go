@@ -208,6 +208,12 @@ func TestNavigationPreferences(t *testing.T) {
 			if strings.Count(body, want) != 1 {
 				t.Errorf("expected one OneLeft link with %s/%s", language, mode)
 			}
+			hint := "?kc_theme=" + mode + "&amp;lang=" + language
+			for _, prefix := range []string{"https://status.kaicorplabs.com/app", "/", "https://docdrop.kaicorplabs.com/"} {
+				if !strings.Contains(body, `href="`+prefix+hint+`"`) {
+					t.Errorf("missing explicit preferences on %s with %s/%s", prefix, language, mode)
+				}
+			}
 			if !strings.Contains(body, `class="kn" lang="`+language+`"`) || !strings.Contains(body, `data-theme="`+mode+`"`) || strings.Contains(body, "@@") || strings.Contains(body, "unrelated") || unexpectedScript(body) {
 				t.Errorf("unexpected native header for %s/%s", language, mode)
 			}

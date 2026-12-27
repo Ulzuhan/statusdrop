@@ -2770,8 +2770,19 @@ fieldset .checkRow + .checkRow {
 .kn .kn-bar {
   width: min(100% - 2 * var(--pad), 1360px);
 }
+/* The account control mounts after the workspace request. Keep the two
+   native disclosures still, including while a pointer is held down. */
+.kn .kn-controls > #profile {
+  flex: none;
+  inline-size: 52px;
+}
 .kn .accountBtn {
   gap: 6px;
+}
+@media (max-width: 700px) {
+  .kn .kn-controls > #profile {
+    inline-size: 44px;
+  }
 }
 .kn .popover a,
 .kn .popover button,
