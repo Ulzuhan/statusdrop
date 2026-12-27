@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -696,81 +697,57 @@ func Pct(up, down int) *float64 {
 	return &v
 }
 
-// DaySeries merges stored rollups (old days) with live checks (days still
-// within retention). Days are UTC, oldest first.
+// Generate at most 90 UTC days, not a temporary sort of every raw probe.
+// Each count is a bounded range on idx_check_monitor_ts_covering. Read both
+// sources in one statement so a concurrent retention pass cannot move a row
+// between reading its rollup and reading the live checks.
+const daySeriesQuery = `
+ WITH RECURSIVE calendar(start) AS (
+   VALUES (?1)
+   UNION ALL SELECT start + 86400 FROM calendar WHERE start < ?2
+ )
+ SELECT date(c.start, 'unixepoch'),
+        COALESCE(r.up, 0) + (SELECT count(*) FROM check_
+          WHERE monitor_id = ?3 AND ts >= c.start AND ts < c.start + 86400 AND ok = 1),
+        COALESCE(r.down, 0) + (SELECT count(*) FROM check_
+          WHERE monitor_id = ?3 AND ts >= c.start AND ts < c.start + 86400 AND ok = 0)
+ FROM calendar c
+ LEFT JOIN day_rollup r ON r.monitor_id = ?3 AND r.day = date(c.start, 'unixepoch')
+ ORDER BY c.start`
+
+// DaySeries returns daily counts in UTC, oldest first.
 func DaySeries(db *DB, monitorID string, days int, now int64) ([]DayPoint, error) {
-	if days < 1 {
-		days = 1
-	}
-	if days > 90 {
-		days = 90
-	}
-	byDay := make(map[string]*DayPoint, days)
-	t := time.Unix(now, 0).UTC()
-	today := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	for i := 0; i < days; i++ {
-		d := today.AddDate(0, 0, -i).Format("2006-01-02")
-		byDay[d] = &DayPoint{Day: d}
-	}
-	oldest := today.AddDate(0, 0, -(days - 1)).Format("2006-01-02")
+	return DaySeriesContext(context.Background(), db, monitorID, days, now)
+}
 
-	err := func() error {
-		rows, err := db.Query(`SELECT day, up, down FROM day_rollup
-			WHERE monitor_id = ? AND day >= ?`, monitorID, oldest)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var day string
-			var up, down int
-			if err := rows.Scan(&day, &up, &down); err != nil {
-				return err
-			}
-			if p, ok := byDay[day]; ok {
-				p.Up += up
-				p.Down += down
-			}
-		}
-		return rows.Err()
-	}()
+// DaySeriesContext stops waiting and releases the reader if the caller leaves.
+func DaySeriesContext(ctx context.Context, db *DB, monitorID string, days int, now int64) ([]DayPoint, error) {
+	select {
+	case db.historyReads <- struct{}{}:
+		defer func() { <-db.historyReads }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	days = min(90, max(1, days))
+	today := time.Unix(now, 0).UTC().Truncate(24 * time.Hour)
+	first := today.AddDate(0, 0, 1-days)
+	rows, err := db.QueryContext(ctx, daySeriesQuery, first.Unix(), today.Unix(), monitorID)
 	if err != nil {
 		return nil, err
 	}
-
-	cutoff := today.AddDate(0, 0, -(days - 1)).Unix()
-	err = func() error {
-		checkRows, err := db.Query(`SELECT date(ts, 'unixepoch') AS d,
-			SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END),
-			SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END)
-			FROM check_ WHERE monitor_id = ? AND ts >= ? GROUP BY d`, monitorID, cutoff)
-		if err != nil {
-			return err
-		}
-		defer checkRows.Close()
-		for checkRows.Next() {
-			var day string
-			var up, down int
-			if err := checkRows.Scan(&day, &up, &down); err != nil {
-				return err
-			}
-			if p, ok := byDay[day]; ok {
-				p.Up += up
-				p.Down += down
-			}
-		}
-		return checkRows.Err()
-	}()
-	if err != nil {
-		return nil, err
-	}
-
+	defer rows.Close()
 	out := make([]DayPoint, 0, days)
-	for i := days - 1; i >= 0; i-- {
-		d := today.AddDate(0, 0, -i).Format("2006-01-02")
-		p := byDay[d]
+	for rows.Next() {
+		var p DayPoint
+		if err := rows.Scan(&p.Day, &p.Up, &p.Down); err != nil {
+			return nil, err
+		}
 		p.UptimePct = Pct(p.Up, p.Down)
-		out = append(out, *p)
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

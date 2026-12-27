@@ -17,6 +17,7 @@ type DB struct {
 	*sql.DB
 	writeMu      sync.Mutex
 	checkVersion atomic.Int64
+	historyReads chan struct{}
 }
 
 // CheckVersion returns a monotonically increasing counter bumped on check/monitor mutations.
@@ -49,7 +50,9 @@ func Open(dbPath string) (*DB, error) {
 		return nil, fmt.Errorf("failed to ping sqlite database: %w", err)
 	}
 
-	db := &DB{DB: sqlDB}
+	// Public pages load one series per monitor. Keep capacity for probes and
+	// identity requests even when several pages refresh at once.
+	db := &DB{DB: sqlDB, historyReads: make(chan struct{}, 4)}
 	if err := db.Migrate(); err != nil {
 		return nil, fmt.Errorf("failed to run database migrations: %w", err)
 	}
