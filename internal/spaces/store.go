@@ -26,9 +26,10 @@ const (
 )
 
 type Store struct {
-	db   *database.DB
-	mail bool
-	key  []byte
+	readers chan struct{}
+	db      *database.DB
+	mail    bool
+	key     []byte
 }
 type User struct{ ID, Email string }
 
@@ -81,7 +82,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("workspace store contains unscoped monitors or cannot be verified")
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, readers: make(chan struct{}, 4)}
 	if err = db.QueryRow("SELECT secret FROM subscription_key WHERE id=1").Scan(&s.key); err != nil {
 		db.Close()
 		return nil, err

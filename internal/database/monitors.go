@@ -285,13 +285,23 @@ func RecordCheck(db *DB, monitorID string, ts int64, ok bool, latencyMS, code in
 	return err
 }
 
+// Both the connection pool and a pinned read transaction can serve these
+// queries. A workspace board uses one read snapshot for the entire response.
+type queryReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 func ListChecksForMonitor(db *DB, monitorID string, limit int) ([]*Check, error) {
+	return ListChecksForMonitorContext(context.Background(), db, monitorID, limit)
+}
+
+func ListChecksForMonitorContext(ctx context.Context, db queryReader, monitorID string, limit int) ([]*Check, error) {
 	if limit <= 0 {
 		limit = 50
 	} else if limit > 200 {
 		limit = 200
 	}
-	rows, err := db.Query(`SELECT id, monitor_id, ts, ok, latency_ms, code, err
+	rows, err := db.QueryContext(ctx, `SELECT id, monitor_id, ts, ok, latency_ms, code, err
 		FROM check_ WHERE monitor_id = ? ORDER BY ts DESC, id DESC LIMIT ?`, monitorID, limit)
 	if err != nil {
 		return nil, err
@@ -497,12 +507,16 @@ func ListAllIncidents(db *DB, limit int) ([]*Incident, error) {
 }
 
 func ListIncidentsForMonitor(db *DB, monitorID string, limit int) ([]*Incident, error) {
+	return ListIncidentsForMonitorContext(context.Background(), db, monitorID, limit)
+}
+
+func ListIncidentsForMonitorContext(ctx context.Context, db queryReader, monitorID string, limit int) ([]*Incident, error) {
 	if limit <= 0 {
 		limit = 100
 	} else if limit > 500 {
 		limit = 500
 	}
-	rows, err := db.Query(`SELECT id, monitor_id, opened_at, closed_at, title, updates
+	rows, err := db.QueryContext(ctx, `SELECT id, monitor_id, opened_at, closed_at, title, updates
 		FROM incident WHERE monitor_id = ? ORDER BY opened_at DESC LIMIT ?`, monitorID, limit)
 	if err != nil {
 		return nil, err
@@ -647,7 +661,11 @@ func UptimeWindowAll(db *DB, since, now int64) (map[string]UptimeStats, error) {
 // UptimeWindow returns up/down counts plus p95 latency of successful checks
 // in [since, now]. p95 is -1 when there is nothing to measure.
 func UptimeWindow(db *DB, monitorID string, since, now int64) (up, down int, p95 int, err error) {
-	rows, err := db.Query(`SELECT ok, latency_ms FROM check_
+	return UptimeWindowContext(context.Background(), db, monitorID, since, now)
+}
+
+func UptimeWindowContext(ctx context.Context, db queryReader, monitorID string, since, now int64) (up, down int, p95 int, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT ok, latency_ms FROM check_
 		WHERE monitor_id = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT 20000`,
 		monitorID, since, now)
 	if err != nil {

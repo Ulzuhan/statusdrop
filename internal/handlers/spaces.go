@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/xml"
@@ -117,6 +118,11 @@ func (h *Handler) spaceUser(w http.ResponseWriter, r *http.Request) (spaces.User
 }
 func spaceError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, context.Canceled):
+		return
+	case errors.Is(err, context.DeadlineExceeded):
+		w.Header().Set("Retry-After", "2")
+		writeError(w, 503, "busy", "Try again")
 	case errors.Is(err, spaces.ErrDenied):
 		writeError(w, 404, "denied", "Unavailable")
 	case errors.Is(err, spaces.ErrConflict):
@@ -201,7 +207,9 @@ func (h *Handler) workspaceBoard(w http.ResponseWriter, r *http.Request) {
 	if days == 0 && (audience != "public" || r.URL.Query().Get("days") != "") {
 		days = 30
 	}
-	b, err := h.spaces.Snapshot(user, chi.URLParam(r, "id"), audience, days)
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	b, err := h.spaces.SnapshotContext(ctx, user, chi.URLParam(r, "id"), audience, days)
 	if err != nil {
 		spaceError(w, err)
 		return
@@ -221,7 +229,9 @@ func (h *Handler) mailPreview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	b, err := h.spaces.Snapshot(user, chi.URLParam(r, "id"), "owner", 1)
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	b, err := h.spaces.SnapshotContext(ctx, user, chi.URLParam(r, "id"), "owner", 1)
 	if err != nil {
 		spaceError(w, err)
 		return
@@ -296,7 +306,9 @@ type feedItem struct {
 }
 
 func (h *Handler) workspaceFeed(w http.ResponseWriter, r *http.Request) {
-	b, err := h.spaces.Snapshot(spaces.User{}, chi.URLParam(r, "id"), "public", 1)
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	b, err := h.spaces.SnapshotContext(ctx, spaces.User{}, chi.URLParam(r, "id"), "public", 1)
 	if err != nil {
 		spaceError(w, err)
 		return

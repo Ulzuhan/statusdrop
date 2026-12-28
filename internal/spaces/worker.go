@@ -266,7 +266,16 @@ func (s *Store) dispatch(ctx context.Context, now int64, send Sender) (bool, err
 	defer tx.Rollback()
 	var seq int64
 	var attempts int
-	err = tx.QueryRow("SELECT seq,attempts FROM delivery WHERE state='queued' AND due<=? ORDER BY due,seq LIMIT 1", now).Scan(&seq, &attempts)
+	// A delayed opening must precede its recovery, even after a restart.
+	// Order subscriber events per monitor and team events per rule/channel.
+	// An unrelated recipient or a confirmation can still go out immediately.
+	err = tx.QueryRow(`SELECT d.seq,d.attempts FROM delivery d
+ WHERE d.state='queued' AND d.due<=? AND (
+   d.kind NOT IN ('down','slow','up') OR NOT EXISTS (
+    SELECT 1 FROM delivery prev WHERE prev.state='queued' AND prev.kind IN ('down','slow','up')
+    AND prev.space_id=d.space_id AND prev.monitor=d.monitor AND prev.channel=d.channel
+    AND prev.recipient=d.recipient AND prev.seq<d.seq AND (d.recipient!='' OR prev.ref=d.ref)))
+ ORDER BY d.due,d.seq LIMIT 1`, now).Scan(&seq, &attempts)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -288,7 +297,15 @@ func (s *Store) dispatch(ctx context.Context, now int64, send Sender) (bool, err
 	}
 	state := "sent"
 	due := now
+	if err = ctx.Err(); err != nil {
+		return false, err
+	}
 	if err = send(ctx, m); err != nil {
+		// Shutdown is not a delivery attempt. Keep the current due time and
+		// retry count if no acknowledgement was received.
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
 		state = "failed"
 		if attempts < 3 {
 			state = "queued"
@@ -322,7 +339,7 @@ func (s *Store) Run(ctx context.Context, send Sender) {
 		}
 		for i := 0; i < 32 && ctx.Err() == nil; i++ {
 			more, err := s.dispatch(ctx, time.Now().Unix(), send)
-			if err != nil {
+			if err != nil && ctx.Err() == nil {
 				log.Print("[ALERTS] dispatch failed")
 			}
 			if !more || err != nil || time.Now().Unix() > now {

@@ -1,6 +1,7 @@
 package spaces
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -111,21 +112,33 @@ type Issue struct {
 // Reader views share the same data projections, with neither targets nor
 // check errors. All queries use the IDs selected by the authorised view.
 func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) {
+	return s.SnapshotContext(context.Background(), u, id, audience, days)
+}
+
+// SnapshotContext bounds concurrent work before acquiring a connection.
+// Readers use WAL snapshots. They never hold the write lock during a scan.
+func (s *Store) SnapshotContext(ctx context.Context, u User, id, audience string, days int) (*Board, error) {
 	if days != 1 && days != 7 && days != 30 && days != 90 && !(audience == "public" && days == 0) {
 		return nil, ErrInput
+	}
+	select {
+	case s.readers <- struct{}{}:
+		defer func() { <-s.readers }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	b := &Board{Now: time.Now().Unix(), Monitors: []Service{}}
 	var owner string
 	cfg := Settings{Members: []Member{}, Public: []string{}, Team: []string{}}
-	// Keep the selection and ACL in one short transaction. History scans run
-	// afterwards so they don't block the probe writer during large reads.
-	tx, err := s.db.Begin()
+	// Keep permissions, raw checks, compacted history and incident state
+	// in one read-only transaction, including across a concurrent prune.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 	if audience == "public" && ValidSlug(id) {
-		if err = tx.QueryRow("SELECT space_id FROM page_design WHERE slug=?", id).Scan(&id); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT space_id FROM page_design WHERE slug=?", id).Scan(&id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, ErrDenied
 			}
@@ -133,7 +146,7 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 		}
 	}
 	b.ID = id
-	if err = tx.QueryRow("SELECT owner,name,public_title,team_title,revision FROM space WHERE id=?", id).Scan(&owner, &b.Name, &cfg.PublicTitle, &cfg.TeamTitle, &cfg.Revision); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT owner,name,public_title,team_title,revision FROM space WHERE id=?", id).Scan(&owner, &b.Name, &cfg.PublicTitle, &cfg.TeamTitle, &cfg.Revision); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrDenied
 		}
@@ -146,7 +159,7 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 			return nil, ErrDenied
 		}
 		b.Settings = &cfg
-		rows, e := tx.Query("SELECT id,email,subject IS NULL FROM reader WHERE space_id=? AND (subject IS NOT NULL OR expires>?) ORDER BY rowid", id, b.Now)
+		rows, e := tx.QueryContext(ctx, "SELECT id,email,subject IS NULL FROM reader WHERE space_id=? AND (subject IS NOT NULL OR expires>?) ORDER BY rowid", id, b.Now)
 		if e != nil {
 			return nil, e
 		}
@@ -168,7 +181,10 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 		}
 		if owner != u.ID {
 			var one int
-			if err = tx.QueryRow("SELECT 1 FROM reader WHERE space_id=? AND subject=?", id, u.ID).Scan(&one); err != nil {
+			if err = tx.QueryRowContext(ctx, "SELECT 1 FROM reader WHERE space_id=? AND subject=?", id, u.ID).Scan(&one); err != nil {
+				if !errors.Is(err, sql.ErrNoRows) {
+					return nil, err
+				}
 				return nil, ErrDenied
 			}
 		}
@@ -202,7 +218,7 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 		b.Step = 86400
 		b.Start = (b.Now/86400 - int64(days) + 1) * 86400
 	}
-	rows, err := tx.Query(`SELECT m.id,m.name,m.active,m.target,m.interval_s,s.published,s.shared FROM scope s JOIN monitor m ON s.monitor_id=m.id WHERE s.space_id=?`+filter+" ORDER BY m.created_at,m.rowid", id)
+	rows, err := tx.QueryContext(ctx, `SELECT m.id,m.name,m.active,m.target,m.interval_s,s.published,s.shared FROM scope s JOIN monitor m ON s.monitor_id=m.id WHERE s.space_id=?`+filter+" ORDER BY m.created_at,m.rowid", id)
 	if err != nil {
 		return nil, err
 	}
@@ -234,18 +250,20 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 	if err = s.loadAlerts(tx, b, u, audience); err != nil {
 		return nil, err
 	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
 	if audience == "public" && len(b.Monitors) == 0 {
 		return nil, ErrDenied
 	}
+	rangeSum, err := tx.PrepareContext(ctx, sampleRange)
+	if err != nil {
+		return nil, err
+	}
+	defer rangeSum.Close()
 	for i := range b.Monitors {
 		m := &b.Monitors[i]
-		if err = s.history(m, b); err != nil {
+		if err = history(ctx, tx, rangeSum, m, b); err != nil {
 			return nil, err
 		}
-		checks, err := database.ListChecksForMonitor(s.db, m.ID, 3)
+		checks, err := database.ListChecksForMonitorContext(ctx, tx, m.ID, 3)
 		if err != nil {
 			return nil, err
 		}
@@ -262,11 +280,11 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 		if audience != "owner" {
 			m.Interval = 0
 		}
-		_, _, m.P95, err = database.UptimeWindow(s.db, m.ID, b.Now-86400, b.Now)
+		_, _, m.P95, err = database.UptimeWindowContext(ctx, tx, m.ID, b.Now-86400, b.Now)
 		if err != nil {
 			return nil, err
 		}
-		issues, err := database.ListIncidentsForMonitor(s.db, m.ID, 15)
+		issues, err := database.ListIncidentsForMonitorContext(ctx, tx, m.ID, 15)
 		if err != nil {
 			return nil, err
 		}
@@ -281,39 +299,58 @@ func (s *Store) Snapshot(u User, id, audience string, days int) (*Board, error) 
 			m.Issues = append(m.Issues, issue)
 		}
 	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
 	if audience == "public" {
 		b.projectPublic()
 	}
 	return b, nil
 }
 
-func (s *Store) history(m *Service, b *Board) error {
-	// Query raw samples and compacted buckets in one SQLite snapshot so
-	// retention never makes a sample disappear or count twice.
-	rows, err := s.db.Query(`SELECT (ts-?)/? AS slot,SUM(ok),SUM(1-ok),COALESCE(SUM(latency_ms*ok),0)
- FROM check_ WHERE monitor_id=? AND ts BETWEEN ? AND ? GROUP BY slot
- UNION ALL SELECT (unixepoch(day)-?)/86400,up,down,0 FROM day_rollup WHERE monitor_id=? AND ?=86400 AND day>=date(?,'unixepoch')`,
-		b.Start, b.Step, m.ID, b.Start, b.Now, b.Start, m.ID, b.Step, b.Start)
+// GROUP BY a computed slot sorts every raw check in a temporary B-tree.
+// Each indexed range below aggregates at most one slot without that sort.
+const sampleRange = `SELECT coalesce(sum(ok),0), count(*)-coalesce(sum(ok),0),
+ coalesce(sum(latency_ms*ok),0) FROM check_
+ WHERE monitor_id=? AND ts BETWEEN ? AND ?`
+
+func history(ctx context.Context, tx *sql.Tx, ranges *sql.Stmt, m *Service, b *Board) error {
+	for i := range m.Points {
+		p := &m.Points[i]
+		start := b.Start + int64(i)*b.Step
+		var ms int64
+		if err := ranges.QueryRowContext(ctx, m.ID, start, min(b.Now, start+b.Step-1)).Scan(&p.Up, &p.Down, &ms); err != nil {
+			return err
+		}
+		if p.Up > 0 {
+			p.MS = int(ms / int64(p.Up))
+		}
+		m.Up += p.Up
+		m.Down += p.Down
+	}
+	// Daily rollups do not contain a latency sum. Only raw successes
+	// contribute to the mean, as before. Half-hour bins use raw data only.
+	if b.Step != 86400 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT (unixepoch(day)-?1)/86400,up,down FROM day_rollup
+ WHERE monitor_id=?2 AND day BETWEEN date(?1,'unixepoch') AND date(?3,'unixepoch')`, b.Start, m.ID, b.Now)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var i, up, down, ms int
-		if err = rows.Scan(&i, &up, &down, &ms); err != nil {
+		var i, up, down int
+		if err = rows.Scan(&i, &up, &down); err != nil {
 			return err
 		}
 		if i < 0 || i >= len(m.Points) {
 			continue
 		}
-		p := &m.Points[i]
-		p.Up += up
-		p.Down += down
+		m.Points[i].Up += up
+		m.Points[i].Down += down
 		m.Up += up
 		m.Down += down
-		if up > 0 && ms > 0 {
-			p.MS = ms / up
-		}
 	}
 	return rows.Err()
 }
