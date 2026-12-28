@@ -62,7 +62,7 @@ Open `/app?view=alertas` to configure rules and `/app?view=correos` to preview t
 
 - Owners can create up to 20 rules. Each rule evaluates consecutive samples independently for each selected monitor. A failed probe interrupts a latency streak. Configure one to five triggering and recovery samples, optional recovery notices, and reminders at 15, 30, 60 or 120 minutes. Editing a rule or pausing a monitor resets its counters. Only new samples are evaluated.
 - Email goes to the verified owner address. The other destinations are a Telegram bot token and chat ID joined by a slash, a Discord webhook, or an HTTPS endpoint on port 443. Webhook JSON includes `event`, `space`, `rule`, `monitor`, `timestamp` and localized `text`. Internal messages include the monitor target. The server masks stored endpoints in API responses. These credentials are stored in the workspace SQLite file. Protect both the file and backups accordingly.
-- A test contacts the active channels for the chosen rule without creating an incident. The dashboard lists the last 80 team deliveries. Sent means the receiving server accepted the request. The worker retries after 30 seconds, two minutes and ten minutes. Delivery can repeat if the process exits between remote acceptance and recording the result. Run one dispatcher per workspace database.
+- A test contacts the active channels for the chosen rule without creating an incident. The dashboard lists the last 80 team deliveries. Sent means the receiving server accepted the request. The worker retries after 30 seconds, two minutes and ten minutes. Delivery can repeat if the process exits between remote acceptance and recording the result. Run one dispatcher per workspace database. While an opening or slow response is awaiting retry, the worker holds later transitions on that monitor for the same subscription or rule and channel. Other recipients can continue. A send interrupted by process shutdown stays queued without consuming a retry.
 - Maintenance uses UTC. Checks, uptime history and incident tracking continue while notices are muted. Announcing a window shows its schedule and published services on the public page. The private maintenance name stays internal. Creating or updating an announcement queues mail for confirmed subscribers to the affected public services. Cancellation removes the notice and pending deliveries. It cannot recall an accepted message.
 
 ## Email and public subscriptions
@@ -73,4 +73,20 @@ The public page at `/s/{space}` accepts subscriptions for published services onl
 
 - Owner actions include `rule`, `rule-delete`, `test`, `channel`, `maintenance` and `maintenance-delete`. The preview API is `GET /api/spaces/{space}/preview?lang=en&kind=confirm`.
 - The public interface posts JSON with `X-StatusDrop: 1` to `/api/subscriptions/{space}/{action}`. The actions are `subscribe`, `confirm`, `manage`, `save` and `cancel`. Mail links place tokens in the fragment. Opening a link alone never confirms or cancels a subscription.
-- The companion database stores the signing key, delivery queue, streaks and preferences. Back up that file together with its WAL or use SQLite online backup. The worker purges expired requests and delivery entries older than 30 days. Existing uptime records keep their configured retention.
+- The companion database stores the signing key, delivery queue, streaks and preferences. Include the installation and workspace files in the same backup generation as described below. The worker purges expired requests and delivery entries older than 30 days. Existing uptime records keep their configured retention.
+
+## History requests and recovery
+
+Board requests, feeds and email previews share up to four concurrent workspace readers. Each reader uses one SQLite snapshot for the access checks and the history. The 12-second budget includes queue time. A timeout returns HTTP 503 with `Retry-After: 2`. A disconnected client releases its place. The retention interval and the daily totals are unchanged.
+
+Back up both databases with the SQLite online backup API. An alternative is to stop every writer before copying the complete volume, including any journal and WAL files. Encrypt and restrict access to copies. Keep the two files from one trusted backup generation together. Check the manifest and checksums first.
+
+For detached snapshots from the current schema, run this read-only preflight in an isolated staging directory.
+
+```sh
+python3 scripts/verify-workspace-backup.py snapshot/statusdrop.db snapshot/statusdrop-spaces.db
+```
+
+The preflight checks integrity, foreign keys, required fields, workspace ownership of monitors and the presence of a subscription signing key. It rejects a missing or swapped database and files with journal sidecars. It cannot establish the origin, age or pairing of two valid snapshots. Never point it at live files or discard a WAL to get a passing result. For a stopped volume copy, open a disposable clone with SQLite and export clean snapshots first.
+
+Rehearse with outgoing email, third-party notifications and probes isolated. Restore to an empty directory and use the installation filename followed by `.spaces.db` for its companion. Check public and team selections, grants, history and pending deliveries before reconnecting any sender. When reverting only the application version, retain the current volume and keep a single active writer. Restoring older data could lose later checks or reinstate cancelled subscriptions.

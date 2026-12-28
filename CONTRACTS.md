@@ -96,6 +96,11 @@ incidents retain priority. Recorded counts and percentages do not change.
   so slow monitors never stall the 1 s ticker; `inFlight` prevents a second
   probe of a monitor still running. HTTP does not follow redirects; timeout
   `STATUSDROP_TIMEOUT_MS`; idle connections close on shutdown.
+- A GET that encounters a connection reset while reading, before an HTTP
+  response is available, can make one extra application attempt after an
+  80–179 ms delay. The retry uses a new connection pool, the same dial
+  policy and the original deadline. A returned HTTP status always counts
+  as the result. Both attempts contribute to one latency measurement.
 - `STATUSDROP_FAIL_THRESHOLD` failures in a row open an incident titled
   "<name> is failing" (`CreateIncidentStrict`: a unique index never stacks two
   open incidents, and it reopens if an operator closes one while the target is

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.11.8 — Workspace history and alert delivery (2026-12-28)
+
+- Bound memory during parallel workspace history reads and cancel work when a visitor leaves.
+- Retry a connection reset while reading an HTTP probe once within its original deadline. Preserve failed HTTP responses and the existing incident thresholds.
+- Keep recovery alerts behind pending retries for the same recipient and monitor. Preserve interrupted deliveries across shutdown.
+- Add an offline backup check for the installation and workspace databases. See [workspace recovery](docs/workspaces.md#history-requests-and-recovery).
+
 ## v0.11.7 — Public status history (2026-12-27)
 
 - Bound memory use when several visitors open status histories at once.

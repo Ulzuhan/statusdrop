@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS delivery (
  attempts INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'queued', lang TEXT NOT NULL DEFAULT 'en'
 );
 CREATE INDEX IF NOT EXISTS delivery_queue ON delivery(due,seq) WHERE state='queued';
+-- Only unresolved transitions can delay another message for this recipient.
+CREATE INDEX IF NOT EXISTS delivery_transitions ON delivery(space_id,monitor,channel,recipient,seq)
+ WHERE state='queued' AND kind IN ('down','slow','up');
 CREATE INDEX IF NOT EXISTS delivery_history ON delivery(space_id,seq);
 CREATE INDEX IF NOT EXISTS delivery_recipient ON delivery(recipient) WHERE recipient!='';
 

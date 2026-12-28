@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -133,7 +134,7 @@ func CloseIdleTransport() {
 	}
 }
 
-// ProbeHTTP issues one GET with redirects disabled: a redirect target is
+// ProbeHTTP uses GET with redirects disabled: a redirect target is
 // someone else's infrastructure, and following it would probe an address
 // the operator never configured. 2xx-3xx counts as up.
 func ProbeHTTP(target string, timeout time.Duration) ProbeResult {
@@ -145,6 +146,14 @@ func ProbeHTTPWithContext(ctx context.Context, target string, timeout time.Durat
 }
 
 func ProbeHTTPWithOptions(ctx context.Context, target string, timeout time.Duration, allowPrivate bool) ProbeResult {
+	client := safeNoRedirectClient
+	if allowPrivate {
+		client = allowPrivateNoRedirectClient
+	}
+	return probeGET(ctx, client, target, timeout)
+}
+
+func probeGET(ctx context.Context, client *http.Client, target string, timeout time.Duration) ProbeResult {
 	start := time.Now()
 	timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -154,15 +163,8 @@ func ProbeHTTPWithOptions(ctx context.Context, target string, timeout time.Durat
 		return ProbeResult{Err: err.Error()}
 	}
 	req.Header.Set("User-Agent", buildinfo.UserAgent())
-	client := safeNoRedirectClient
-	if allowPrivate {
-		client = allowPrivateNoRedirectClient
-	}
-	resp, err := client.Do(req)
-	latency := int(time.Since(start).Milliseconds())
-	if latency < 0 {
-		latency = 0
-	}
+	resp, err := getWithResetRetry(client, req)
+	latency := max(0, int(time.Since(start).Milliseconds()))
 	if err != nil {
 		return ProbeResult{LatencyMS: latency, Err: err.Error()}
 	}
@@ -177,6 +179,40 @@ func ProbeHTTPWithOptions(ctx context.Context, target string, timeout time.Durat
 		}
 	}
 	return res
+}
+
+func getWithResetRetry(client *http.Client, req *http.Request) (*http.Response, error) {
+	resp, err := client.Do(req)
+	// Only a reset while reading the first response qualifies. Never retry a
+	// status code, a dial or certificate error, or a cancelled check. Use the
+	// original deadline for both requests and record one end-to-end latency.
+	var op *net.OpError
+	if req.Method != http.MethodGet || resp != nil || !errors.As(err, &op) || op.Op != "read" || !errors.Is(op, syscall.ECONNRESET) {
+		return resp, err
+	}
+	ctx := req.Context()
+	delay := 80*time.Millisecond + rand.N(100*time.Millisecond)
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) <= delay {
+		return nil, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(delay):
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	// A new pool avoids the failed connection while keeping the original
+	// dial policy, TLS settings and redirect restrictions.
+	next := *client
+	if tr, ok := client.Transport.(*http.Transport); ok {
+		next.Transport = tr.Clone()
+		defer next.CloseIdleConnections()
+	}
+	resp, err = next.Do(req.Clone(ctx))
+	log.Printf("[PROBER] HTTP read reset retried, response received=%t", resp != nil)
+	return resp, err
 }
 
 func ProbeTCP(target string, timeout time.Duration) ProbeResult {
