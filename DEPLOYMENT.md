@@ -173,3 +173,17 @@ only credits KaiCorp Labs.
 | `STATUSDROP_TRUSTED_PROXIES` | — | Proxies allowed to set `X-Forwarded-For` |
 | `KAICORP_FOOTER_LINKS` | — | KaiCorp Labs switcher and footer |
 | `STATUSDROP_DEV_MODE` | `false` | Development only; without OIDC it refuses any host but loopback |
+
+## Weekly automatic release
+
+The schedule targets Monday at 14:17 UTC. The first scheduled attempt
+reports the approximate delay in the job summary. Check the event creation
+time separately from the runner start time before retrying.
+
+Only `release` can open a pull request. With a valid `manual` policy and a
+reason in `release/deploy.json`, an image change reports `manual` and the
+review instructions. A `skip` explains why there is nothing to release
+automatically. Neither outcome requests a write token. An explicit dry run
+still checks read access. Invalid policies and failed safety checks remain
+errors. The tag check verifies the policy at the release commit and at the
+checked-out tip of `main`.

@@ -82,8 +82,9 @@
       "automerge": false
     },
     {
-      "description": "AU-3: una versión nueva de Python o Go se aprueba en el Dependency Dashboard; sus parches entran solos.",
+      "description": "Una versión menor de Node, Python o Go requiere aprobación en el Dependency Dashboard. Los parches conservan el proceso habitual.",
       "matchDepNames": [
+        "node",
         "python",
         "golang",
         "go"
